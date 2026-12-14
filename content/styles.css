@@ -134,14 +134,15 @@
 .gct-editor.hl-on .gct-input { color: transparent; }
 .gct-editor .gct-input::selection { background: rgba(37, 99, 235, .25); }
 
-/* DQL token 配色 */
-.gct-hl .dql-ns    { color: #dc2626; font-weight: 700; }
-.gct-hl .dql-kw    { color: #7c3aed; font-weight: 700; }
+/* DQL token 配色：只用颜色区分，绝不改 font-weight/letter-spacing，
+   否则高亮层与 textarea 字宽不一致，会导致选区和光标错位、删除删错位置 */
+.gct-hl .dql-ns    { color: #dc2626; }
+.gct-hl .dql-kw    { color: #7c3aed; }
 .gct-hl .dql-fn    { color: #2563eb; }
 .gct-hl .dql-str   { color: #059669; }
 .gct-hl .dql-num   { color: #d97706; }
-.gct-hl .dql-time  { color: #0891b2; font-weight: 600; }
-.gct-hl .dql-bt    { color: #0f172a; font-weight: 600; }
+.gct-hl .dql-time  { color: #0891b2; }
+.gct-hl .dql-bt    { color: #0f172a; }
 .gct-hl .dql-ident { color: #334155; }
 .gct-hl .dql-op    { color: #64748b; }
 .gct-hl .dql-punc  { color: #94a3b8; }

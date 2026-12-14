@@ -67,15 +67,11 @@
     if (window.requestAnimationFrame) requestAnimationFrame(syncEditorScroll);
     updateSyntax();
   }
-  /* 输入/删除过程中显示原生 textarea 文字（不会错位），停手 300ms 后再叠加高亮 */
+  /* 输入/删除过程中显示原生 textarea 文字（绝对不会错位）；只有未聚焦时才叠加高亮 */
   function onEditorInput() {
     showHL(false);
     refreshHL();
     clearTimeout(hlTimer);
-    hlTimer = setTimeout(() => {
-      syncEditorScroll();
-      showHL(true);
-    }, 300);
   }
   /* 实时语法检查：工作台下方一行状态，回填前也用它兜底 */
   function updateSyntax() {
@@ -524,6 +520,8 @@
     nodes.syntax = el('div', 'gct-syntax', '');
     pageWork.appendChild(nodes.syntax);
     nodes.input.addEventListener('input', onEditorInput);
+    nodes.input.addEventListener('focus', () => showHL(false));
+    nodes.input.addEventListener('blur', () => { refreshHL(); syncEditorScroll(); showHL(true); });
     nodes.input.addEventListener('scroll', syncScroll);
     nodes.input.addEventListener('keydown', e => {
       if (e.key === 'Tab') {
