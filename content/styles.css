@@ -142,6 +142,17 @@
 .gct-hl .dql-op    { color: #64748b; }
 .gct-hl .dql-punc  { color: #94a3b8; }
 
+/* ---- 语法检查状态 ---- */
+.gct-syntax {
+  margin: 6px 2px 0;
+  min-height: 14px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #64748b;
+}
+.gct-syntax-ok { color: #15803d; }
+.gct-syntax-err { color: #b91c1c; font-weight: 600; }
+
 /* ---- 工具条 / 按钮 ---- */
 .gct-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .gct-btn {

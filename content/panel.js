@@ -46,6 +46,26 @@
   function refreshHL() {
     const v = nodes.input.value;
     nodes.hl.innerHTML = DQL.highlightHTML(v) + '\n';
+    updateSyntax();
+  }
+  /* 实时语法检查：工作台下方一行状态，回填前也用它兜底 */
+  function updateSyntax() {
+    if (!nodes.syntax || !DQL.validate) return;
+    const v = nodes.input.value.trim();
+    if (!v) {
+      nodes.syntax.className = 'gct-syntax';
+      nodes.syntax.textContent = '';
+      return;
+    }
+    const r = DQL.validate(v);
+    if (r.ok) {
+      const warn = (r.warnings && r.warnings.length) ? '（提示：' + r.warnings.join('；') + '）' : '';
+      nodes.syntax.className = 'gct-syntax gct-syntax-ok';
+      nodes.syntax.textContent = '语法检查通过 · ' + (r.lang || 'DQL') + warn;
+    } else {
+      nodes.syntax.className = 'gct-syntax gct-syntax-err';
+      nodes.syntax.textContent = '语法错误：' + r.errors.join('；');
+    }
   }
   function syncScroll() {
     nodes.hl.scrollTop = nodes.input.scrollTop;
@@ -61,6 +81,9 @@
     if (!q || !q.trim()) return;
     /* 元数据类查询（加载指标列表等）不进历史，避免刷屏 */
     if (/^\s*SHOW_[A-Z_]+\s*\(/i.test(q)) return;
+    /* 接口请求体 / JSON 片段不进历史 */
+    if (/^\s*[\[{]/.test(q)) return;
+    if (/"[A-Za-z_]+"\s*:/.test(q)) return;
     state.history = await Store.unshiftCap(
       'history',
       { t: Date.now(), q: q.trim(), d: duration || 0 },
@@ -73,7 +96,10 @@
     const box = nodes.historyList;
     box.innerHTML = '';
     const kw = (filter || '').toLowerCase();
-    const list = state.history.filter(h => !kw || h.q.toLowerCase().includes(kw));
+    /* 过滤掉历史里残留的请求体 JSON（旧版本写入的脏数据） */
+    const list = state.history
+      .filter(h => !/^\s*[\[{]/.test(h.q) && !/"[A-Za-z_]+"\s*:/.test(h.q))
+      .filter(h => !kw || h.q.toLowerCase().includes(kw));
     if (!list.length) {
       box.appendChild(el('div', 'gct-empty', '暂无历史。在控制台执行查询后自动收集，或在工作台手动保存。'));
       return;
@@ -435,6 +461,8 @@
     editor.appendChild(nodes.hl);
     editor.appendChild(nodes.input);
     pageWork.appendChild(editor);
+    nodes.syntax = el('div', 'gct-syntax', '');
+    pageWork.appendChild(nodes.syntax);
     nodes.input.addEventListener('input', refreshHL);
     nodes.input.addEventListener('scroll', syncScroll);
     nodes.input.addEventListener('keydown', e => {
@@ -471,9 +499,24 @@
     };
     const bWrite = el('button', 'gct-btn gct-btn-primary', '回填到控制台');
     bWrite.onclick = () => {
+      const v = nodes.input.value.trim();
+      if (!v) {
+        bWrite.textContent = '工作台为空';
+        setTimeout(() => { bWrite.textContent = '回填到控制台'; }, 1400);
+        return;
+      }
+      /* 回填前先校验，避免把请求体 / 半截语句写进控制台 */
+      const chk = DQL.validate ? DQL.validate(v) : { ok: true };
+      if (!chk.ok) {
+        updateSyntax();
+        switchTab('work');
+        bWrite.textContent = '语法错误，未回填';
+        setTimeout(() => { bWrite.textContent = '回填到控制台'; }, 1800);
+        return;
+      }
       if (refs.write) {
-        refs.write(nodes.input.value);
-        pushHistory(nodes.input.value, 0);
+        refs.write(v);
+        pushHistory(v, 0);
         bWrite.textContent = '已回填 ✓';
         setTimeout(() => { bWrite.textContent = '回填到控制台'; }, 1200);
       }

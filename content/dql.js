@@ -157,6 +157,10 @@
       .replace(/\( /g, '(')
       .replace(/ \)/g, ')')
       .replace(/([A-Za-z]{1,2}::) /g, '$1')
+      .replace(/([A-Za-z_]\w*) \(/g, '$1(')   /* 函数名与左括号之间不留空格 */
+      .replace(/(`[^`]*`)\s+\(/g, '$1(')      /* 反引号字段与左括号之间不留空格 */
+      .replace(/\s+:/g, ':')                  /* 冒号前后不留空格，如 M::entity:(...) */
+      .replace(/([^:]):\s+\(/g, '$1:(')       /* 指标语法 entity:(...) 保持紧凑 */
       .replace(/ ,/g, ',')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
@@ -190,7 +194,7 @@
       .replace(/([a-zA-Z_:][\w:]*) \{/g, '$1{')
       .replace(/([\w"'\]}])\s+(\[(?:\d+[smhdwy])+\])/g, '$1$2')
       .trim();
-    s = s.replace(/ (by|without) (\([^)]*\))/, '\n$1 $2');
+    /* sum by (host) (...) 是一个整体，不要拆行 */
     return s;
   }
 
@@ -242,9 +246,97 @@
     return 0;
   }
 
+  /* ================= 语法校验 =================
+     返回 { ok, lang, errors[], warnings[] }，用于回填前拦截非法内容。 */
+  function pairErrors(src) {
+    const errs = [];
+    const pairs = { '(': ')', '[': ']', '{': '}' };
+    const stack = [];
+    let inTick = false, inS = false, inD = false;
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i];
+      if (c === '\\') { i++; continue; }
+      if (inTick) { if (c === '`') inTick = false; continue; }
+      if (inS) { if (c === "'") inS = false; continue; }
+      if (inD) { if (c === '"') inD = false; continue; }
+      if (c === '`') { inTick = true; continue; }
+      if (c === "'") { inS = true; continue; }
+      if (c === '"') { inD = true; continue; }
+      if (pairs[c]) { stack.push({ ch: c, i }); continue; }
+      if (c === ')' || c === ']' || c === '}') {
+        const top = stack.pop();
+        if (!top) errs.push('多余的右括号 ' + c);
+        else if (pairs[top.ch] !== c) errs.push('括号不匹配：' + top.ch + ' 与 ' + c);
+      }
+    }
+    if (inTick) errs.push('反引号 ` 未闭合');
+    if (inS) errs.push('单引号未闭合');
+    if (inD) errs.push('双引号未闭合');
+    if (stack.length) errs.push('缺少右括号 ' + stack.map(s => pairs[s.ch]).join(' '));
+    return errs;
+  }
+
+  /* 明显是接口请求体（JSON），不是查询语句 */
+  function looksLikeRequestBody(t) {
+    if (/^[\[{]/.test(t)) return true;
+    if (/"(queries|timeRange|disableSampling|disable_sampling|disableTruncate|disable_truncate|tz)"\s*:/.test(t)) return true;
+    if (/^\s*"[A-Za-z_]+"\s*:/.test(t)) return true;
+    return false;
+  }
+
+  function validate(src) {
+    const text = String(src == null ? '' : src).trim();
+    if (!text) return { ok: false, lang: null, errors: ['内容为空'], warnings: [] };
+    if (looksLikeRequestBody(text)) {
+      return {
+        ok: false, lang: null,
+        errors: ['这是接口请求体（JSON），不是查询语句。请只粘贴 q 字段里的语句'],
+        warnings: []
+      };
+    }
+
+    const errors = [];
+    const warnings = [];
+    const isShow = /^SHOW_[A-Z_]+\s*\(/i.test(text);
+    const lang = detectLang(text) || (isShow ? 'DQL' : null);
+
+    if (!lang) {
+      if (!/^[A-Za-z]{1,2}::/.test(text)) {
+        errors.push('缺少命名空间：DQL 需以 M:: / L:: / T:: / R:: 开头');
+      } else {
+        errors.push('无法识别为 DQL 或 PromQL');
+      }
+    }
+
+    if (lang === 'DQL') {
+      if (!/^[A-Za-z]{1,2}::/.test(text) && !isShow) {
+        errors.push('DQL 需以命名空间开头，例如 M::`cpu`(...)');
+      }
+      const mLimit = text.match(/\bLIMIT\s+(\S+)/i);
+      if (mLimit && !/^\d+[,)]?/.test(mLimit[1])) {
+        errors.push('LIMIT 后面应为整数，当前是 ' + mLimit[1]);
+      }
+      if (/\bBY\s*$/i.test(text)) errors.push('BY 后面缺少分组字段');
+      const mBy = text.match(/\bBY\s+([^\s\[]+)/i);
+      if (mBy && !/^[`\w.\-]+$/.test(mBy[1])) warnings.push('BY 后面的字段建议用反引号包裹');
+      if (/\{\s*\}/.test(text)) warnings.push('过滤条件 { } 为空，可删掉');
+    }
+
+    if (lang === 'PromQL') {
+      const mRange = text.match(/\[([^\]]*)\]/);
+      if (mRange && !/^\d+[smhdwy]$/.test(mRange[1].trim())) {
+        errors.push('PromQL 时间范围应形如 [5m]，当前是 [' + mRange[1] + ']');
+      }
+      if (/::/.test(text)) errors.push('PromQL 里不应出现 DQL 的 :: 命名空间');
+    }
+
+    for (const e of pairErrors(text)) errors.push(e);
+    return { ok: errors.length === 0, lang, errors, warnings };
+  }
+
   window.DQL = {
     tokenize, tokenizePQL, detectLang, highlightHTML, format,
-    formatDQL, formatPQL, extractQuery, findScanBytes,
+    formatDQL, formatPQL, extractQuery, findScanBytes, validate,
     KEYWORDS, FUNCTIONS, PQL_KEYWORDS, PQL_FUNCS
   };
 })();

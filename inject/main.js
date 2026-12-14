@@ -133,6 +133,15 @@
     return 0;
   }
 
+  /* 清洗提取结果：请求体 JSON 片段不是查询语句，直接丢掉 */
+  function cleanQuery(q) {
+    var t = String(q || '').trim();
+    if (!t) return '';
+    if (/^[\[{]/.test(t)) return '';
+    if (/"[A-Za-z_]+"\s*:/.test(t)) return '';
+    return t.slice(0, 1000);
+  }
+
   /* ---- 消息上报 ---- */
   function trace(method, url, duration, status, hit, note, q) {
     try {
@@ -143,7 +152,7 @@
         status: status || 0,
         hit: !!hit,
         note: note || '',
-        q: String(q || '').slice(0, 160),
+        q: cleanQuery(q).slice(0, 160),
         t: Date.now()
       }, '*');
     } catch (e) { /* ignore */ }
@@ -156,7 +165,7 @@
         method: method || '',
         duration: Math.round(duration || 0),
         ok: !!ok,
-        query: q || extractQuery(body),
+        query: cleanQuery(q || extractQuery(body)),
         scan: json ? findScanBytes(json, 0) : 0
       }, '*');
     } catch (e) { /* ignore */ }
