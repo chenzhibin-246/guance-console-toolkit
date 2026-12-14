@@ -99,10 +99,17 @@
         btn.disabled = false;
         result.textContent = '返回 ' + (50 + Math.floor(Math.random() * 950)) + ' 行 · 耗时 '
           + duration + 'ms · 扫描 ' + (scan / 1024 / 1024).toFixed(1) + 'MB（模拟数据）';
+        /* 先发一条诊断（模拟真实页面的请求列表），再发计时 */
+        window.postMessage({
+          source: 'GCT', type: 'TRACE', method: 'POST',
+          url: 'https://cn4-console.guance.com/api/v1/query_data?token=demo',
+          duration: duration, status: 200, hit: true, note: 'json', t: Date.now()
+        }, '*');
         window.postMessage({
           source: 'GCT',
           type: 'TIMING',
           url: '/demo/api/v1/dql/query',
+          method: 'POST',
           duration: duration,
           ok: true,
           query: q,

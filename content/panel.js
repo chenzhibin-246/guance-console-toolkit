@@ -27,7 +27,7 @@
   let settings = Object.assign({}, DEFAULT_SETTINGS);
   let refs = { read: null, write: null };
   let nodes = {};
-  let state = { history: [], snippets: [], stats: null };
+  let state = { history: [], snippets: [], stats: null, traces: [] };
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -59,6 +59,8 @@
   /* ---------- 历史 ---------- */
   async function pushHistory(q, duration) {
     if (!q || !q.trim()) return;
+    /* 元数据类查询（加载指标列表等）不进历史，避免刷屏 */
+    if (/^\s*SHOW_[A-Z_]+\s*\(/i.test(q)) return;
     state.history = await Store.unshiftCap(
       'history',
       { t: Date.now(), q: q.trim(), d: duration || 0 },
@@ -79,8 +81,9 @@
     for (const h of list.slice(0, 60)) {
       const item = el('div', 'gct-item');
       const lang = DQL.detectLang(h.q);
+      const tag = lang ? '[' + lang + '] ' : (/^[A-Za-z_]+\s*\(/.test(h.q) ? '[指标] ' : '');
       const meta = el('div', 'gct-item-meta',
-        (lang ? '[' + lang + '] ' : '') + fmtTime(h.t) + (h.d ? ' · ' + h.d + 'ms' : ''));
+        tag + fmtTime(h.t) + (h.d ? ' · ' + h.d + 'ms' : ''));
       const q = el('div', 'gct-item-q', h.q.length > 120 ? h.q.slice(0, 120) + ' …' : h.q);
       q.title = h.q;
       const acts = el('div', 'gct-item-acts');
@@ -179,6 +182,60 @@
     }
     nodes.statsBox.appendChild(el('div', 'gct-tip',
       '说明：耗时通过页面请求计时获得；扫描量依赖接口返回字段，未返回时显示 —。'));
+  }
+
+  /* 注入状态：MAIN world 无法直接读，用它写在 <html> 上的标记判断 */
+  function renderInjectStatus() {
+    if (!nodes.injectStatus) return;
+    const v = document.documentElement.getAttribute('data-gct-main');
+    if (v === '1') {
+      nodes.injectStatus.textContent = '注入状态：正常，页面请求可被计时。';
+      nodes.injectStatus.style.color = '#15803d';
+      return;
+    }
+    if (v === 'isolated') {
+      nodes.injectStatus.textContent = '注入状态：脚本跑在了隔离环境（hook 不到页面请求）。请确认 Chrome ≥ 111，并在 chrome://extensions 重新加载扩展后刷新本页。';
+    } else {
+      nodes.injectStatus.textContent = '注入状态：未生效 —— 去 chrome://extensions 点这个扩展的刷新按钮，再按 F5 重新加载本页。';
+    }
+    nodes.injectStatus.style.color = '#b91c1c';
+  }
+
+  /* ---------- 请求诊断 ---------- */
+  function renderTraces() {
+    if (!nodes.traceBox) return;
+    const box = nodes.traceBox;
+    box.innerHTML = '';
+    if (!state.traces.length) {
+      box.appendChild(el('div', 'gct-tip',
+        '还没有捕获到任何请求。请在这个页面重新执行一次查询；若仍为空，说明查询可能走 WebSocket/SSE，或页面把查询放在 iframe 里执行。'));
+      return;
+    }
+    for (const t of state.traces.slice(0, 20)) {
+      const row = el('div', 'gct-trace' + (t.hit ? ' gct-trace-hit' : ''));
+      const line = el('div', 'gct-trace-line');
+      line.appendChild(el('span', 'gct-trace-tag', t.hit ? '已计入' : '未计入'));
+      line.appendChild(el('span', 'gct-trace-meta',
+        (t.method || 'GET') + ' · ' + (t.duration ? t.duration + 'ms' : '—') + (t.status ? ' · ' + t.status : '')));
+      const btn = el('button', 'gct-btn gct-btn-mini', '复制URL');
+      btn.onclick = async () => {
+        try { await navigator.clipboard.writeText(t.url); btn.textContent = '已复制 ✓'; }
+        catch (e) { btn.textContent = '复制失败'; }
+        setTimeout(() => { btn.textContent = '复制URL'; }, 1200);
+      };
+      line.appendChild(btn);
+      row.appendChild(line);
+      const u = el('div', 'gct-trace-url', t.url);
+      u.title = t.url;
+      row.appendChild(u);
+      if (t.q) {
+        const qEl = el('div', 'gct-trace-q', t.q);
+        qEl.title = t.q;
+        row.appendChild(qEl);
+      }
+      if (t.note) row.appendChild(el('div', 'gct-trace-note', t.note));
+      box.appendChild(row);
+    }
   }
 
   /* ---------- AI 生成 / 优化 ---------- */
@@ -304,6 +361,10 @@
     nodes.body.querySelectorAll('.gct-page').forEach(p => {
       p.style.display = p.dataset.page === name ? '' : 'none';
     });
+    if (name === 'stats') {
+      renderInjectStatus();
+      renderTraces();
+    }
   }
   function showPanel() { nodes.panel.style.display = ''; }
   function hidePanel() { nodes.panel.style.display = 'none'; }
@@ -487,6 +548,25 @@
     pageStats.dataset.page = 'stats';
     nodes.statsBox = el('div', 'gct-stats');
     pageStats.appendChild(nodes.statsBox);
+
+    const traceHead = el('div', 'gct-subhead');
+    traceHead.appendChild(el('span', 'gct-subhead-t', '最近请求（诊断）'));
+    const bReset = el('button', 'gct-btn gct-btn-mini', '重置今日统计');
+    bReset.onclick = async () => {
+      state.stats = freshStats();
+      await Store.set('stats', state.stats);
+      renderStats();
+    };
+    traceHead.appendChild(bReset);
+    pageStats.appendChild(traceHead);
+
+    nodes.injectStatus = el('div', 'gct-tip', '注入状态：检测中…');
+    pageStats.appendChild(nodes.injectStatus);
+    nodes.traceBox = el('div', 'gct-traces');
+    pageStats.appendChild(nodes.traceBox);
+    pageStats.appendChild(el('div', 'gct-tip',
+      '「已计入」才进上面的统计。「未计入」也列在这里，用来核对接口地址——把未计入里那条查询请求的 URL 复制出来就能校准匹配规则。列表为空说明查询走 WebSocket/SSE，或脚本没注入。'));
+
     nodes.body.appendChild(pageStats);
 
     /* 设置页 */
@@ -525,11 +605,20 @@
       }
     });
 
-    /* 接收 MAIN world 注入脚本发来的查询计时 */
+    /* 接收 MAIN world 注入脚本发来的查询计时 / 诊断 */
     window.addEventListener('message', e => {
       const d = e.data;
-      if (!d || d.source !== 'GCT' || d.type !== 'TIMING') return;
-      onTiming(d);
+      if (!d || d.source !== 'GCT') return;
+      if (d.type === 'TIMING') { onTiming(d); return; }
+      if (d.type === 'TRACE') {
+        state.traces.unshift(d);
+        if (state.traces.length > 30) state.traces.length = 30;
+        if (nodes.panel && nodes.panel.dataset.tab === 'stats') renderTraces();
+        return;
+      }
+      if (d.type === 'READY') {
+        renderInjectStatus();
+      }
     });
 
     /* 快捷键 Ctrl/⌘ + Shift + K */
