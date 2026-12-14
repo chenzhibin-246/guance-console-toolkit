@@ -119,15 +119,19 @@
 .gct-editor .gct-hl {
   pointer-events: none;
   color: #334155;
+  /* 默认隐藏，输入停止后由 .hl-on 显示，避免输入/删除时两层错位 */
+  visibility: hidden;
 }
+.gct-editor.hl-on .gct-hl { visibility: visible; }
 .gct-editor .gct-input {
   background: transparent;
-  color: transparent;
+  color: #0f172a;
   caret-color: #0f172a;
   border: none;
   outline: none;
   resize: none;
 }
+.gct-editor.hl-on .gct-input { color: transparent; }
 .gct-editor .gct-input::selection { background: rgba(37, 99, 235, .25); }
 
 /* DQL token 配色 */

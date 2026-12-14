@@ -43,6 +43,12 @@
   }
 
   /* ---------- 编辑器（textarea 透明叠加 + pre 高亮） ---------- */
+  let hlTimer = 0;
+  function showHL(on) {
+    if (!nodes.editor) return;
+    /* 空内容时不叠加高亮层，保证 placeholder 正常可见 */
+    nodes.editor.classList.toggle('hl-on', !!on && nodes.input.value.length > 0);
+  }
   function syncEditorScroll() {
     try {
       nodes.hl.scrollTop = nodes.input.scrollTop;
@@ -51,11 +57,25 @@
   }
   function refreshHL() {
     const v = nodes.input.value;
-    nodes.hl.innerHTML = DQL.highlightHTML(v) + '\n';
-    /* 重建高亮层会让它的滚动位置归零/滞后，必须立刻对齐输入层，否则光标与文字错位 */
+    try {
+      nodes.hl.innerHTML = DQL.highlightHTML(v) + '\n';
+    } catch (e) {
+      nodes.hl.textContent = v + '\n';
+    }
+    /* 重建高亮层会让它的滚动位置归零/滞后，必须立刻对齐输入层 */
     syncEditorScroll();
     if (window.requestAnimationFrame) requestAnimationFrame(syncEditorScroll);
     updateSyntax();
+  }
+  /* 输入/删除过程中显示原生 textarea 文字（不会错位），停手 300ms 后再叠加高亮 */
+  function onEditorInput() {
+    showHL(false);
+    refreshHL();
+    clearTimeout(hlTimer);
+    hlTimer = setTimeout(() => {
+      syncEditorScroll();
+      showHL(true);
+    }, 300);
   }
   /* 实时语法检查：工作台下方一行状态，回填前也用它兜底 */
   function updateSyntax() {
@@ -82,7 +102,9 @@
   }
   function setEditor(v) {
     nodes.input.value = v;
+    clearTimeout(hlTimer);
     refreshHL();
+    showHL(true);
   }
 
   /* ---------- 历史 ---------- */
@@ -478,6 +500,7 @@
     const pageWork = el('div', 'gct-page');
     pageWork.dataset.page = 'work';
     const editor = el('div', 'gct-editor');
+    nodes.editor = editor;
     nodes.hl = el('pre', 'gct-hl');
     nodes.input = el('textarea', 'gct-input');
     nodes.input.spellcheck = false;
@@ -487,7 +510,7 @@
     pageWork.appendChild(editor);
     nodes.syntax = el('div', 'gct-syntax', '');
     pageWork.appendChild(nodes.syntax);
-    nodes.input.addEventListener('input', refreshHL);
+    nodes.input.addEventListener('input', onEditorInput);
     nodes.input.addEventListener('scroll', syncScroll);
     nodes.input.addEventListener('keydown', e => {
       if (e.key === 'Tab') {
@@ -670,6 +693,7 @@
     state.stats = await Store.get('stats', freshStats());
     buildUI();
     refreshHL();
+    showHL(true);
     renderHistory();
     renderSnippets();
     renderStats();
