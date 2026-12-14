@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>观测云控制台助手 - 设置</title>
+<style>
+  body {
+    width: 320px;
+    margin: 0;
+    padding: 14px 16px;
+    font: 13px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #0f172a;
+  }
+  h1 { font-size: 14px; margin: 0 0 4px; }
+  .sub { color: #64748b; font-size: 12px; margin: 0 0 12px; }
+  label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  label .k { width: 104px; flex: none; color: #334155; font-size: 12px; }
+  input[type="text"], input[type="password"], input[type="number"] {
+    flex: 1; border: 1px solid #cbd5e1; border-radius: 6px;
+    padding: 5px 8px; font-size: 12px; outline: none;
+  }
+  input:focus { border-color: #2563eb; }
+  input[type="checkbox"] { width: 15px; height: 15px; }
+  button {
+    width: 100%; margin-top: 10px; padding: 7px 0;
+    border: none; border-radius: 6px;
+    background: #2563eb; color: #fff; font-size: 13px; cursor: pointer;
+  }
+  button:hover { background: #1d4ed8; }
+  #msg { color: #059669; font-size: 12px; margin-top: 8px; min-height: 16px; }
+  .tip { color: #94a3b8; font-size: 11px; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <h1>观测云控制台助手</h1>
+  <p class="sub">快捷键：Ctrl/⌘ + Shift + K 呼出面板</p>
+
+  <label><span class="k">启用浮动面板</span><input type="checkbox" id="panelEnabled"></label>
+  <label><span class="k">查询耗时统计</span><input type="checkbox" id="timingEnabled"></label>
+  <label><span class="k">自动收集历史</span><input type="checkbox" id="autoHistory"></label>
+  <label><span class="k">AI Base URL</span><input type="text" id="aiBase" placeholder="https://api.deepseek.com/v1"></label>
+  <label><span class="k">AI 模型</span><input type="text" id="aiModel" placeholder="deepseek-chat"></label>
+  <label><span class="k">AI API Key</span><input type="password" id="aiKey" placeholder="sk-..."></label>
+  <label><span class="k">单价(¥/GB)</span><input type="number" id="pricePerGB" min="0" step="0.01"></label>
+
+  <button id="save">保存</button>
+  <div id="msg"></div>
+  <p class="tip">AI 生成使用 OpenAI 兼容接口（DeepSeek/通义/OpenAI 均可），Key 仅保存在本机。更多设置见面板内「设置」页。</p>
+
+  <script src="../content/store.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

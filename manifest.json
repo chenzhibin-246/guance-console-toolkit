@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "观测云控制台助手 GCT",
+  "version": "0.2.0",
+  "description": "观测云控制台增强：DQL 语法高亮/格式化、查询历史与片段库、查询耗时/成本透视、AI 生成 DQL（自带 Key）。",
+  "permissions": ["storage"],
+  "host_permissions": ["https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "观测云控制台助手"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.guance.com/*",
+        "*://*.dataflux.cn/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "content/dql.js",
+        "content/store.js",
+        "content/panel.js",
+        "content/content.js"
+      ],
+      "css": ["content/styles.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.guance.com/*",
+        "*://*.dataflux.cn/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": ["inject/main.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ]
+}

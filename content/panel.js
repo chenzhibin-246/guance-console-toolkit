@@ -1,0 +1,545 @@
+/* 浮动工作台面板：DQL 编辑器(高亮/格式化) + 历史 + 片段库 + AI 生成 + 统计 + 设置。 */
+(function () {
+  'use strict';
+  if (window.__GCT_PANEL__) return;
+  window.__GCT_PANEL__ = true;
+
+  const Store = window.GCTStore;
+  const DQL = window.DQL;
+  const TABS = [
+    ['work', '工作台'],
+    ['history', '历史'],
+    ['snip', '片段库'],
+    ['ai', 'AI 生成'],
+    ['stats', '统计'],
+    ['settings', '设置']
+  ];
+  const DEFAULT_SETTINGS = {
+    panelEnabled: true,
+    timingEnabled: true,
+    autoHistory: true,
+    aiBase: 'https://api.deepseek.com/v1',
+    aiModel: 'deepseek-chat',
+    aiKey: '',
+    pricePerGB: 0
+  };
+
+  let settings = Object.assign({}, DEFAULT_SETTINGS);
+  let refs = { read: null, write: null };
+  let nodes = {};
+  let state = { history: [], snippets: [], stats: null };
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function today() { return new Date().toISOString().slice(0, 10); }
+  function fmtTime(t) {
+    const d = new Date(t);
+    const p = n => String(n).padStart(2, '0');
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  /* ---------- 编辑器（textarea 透明叠加 + pre 高亮） ---------- */
+  function refreshHL() {
+    const v = nodes.input.value;
+    nodes.hl.innerHTML = DQL.highlightHTML(v) + '\n';
+  }
+  function syncScroll() {
+    nodes.hl.scrollTop = nodes.input.scrollTop;
+    nodes.hl.scrollLeft = nodes.input.scrollLeft;
+  }
+  function setEditor(v) {
+    nodes.input.value = v;
+    refreshHL();
+  }
+
+  /* ---------- 历史 ---------- */
+  async function pushHistory(q, duration) {
+    if (!q || !q.trim()) return;
+    state.history = await Store.unshiftCap(
+      'history',
+      { t: Date.now(), q: q.trim(), d: duration || 0 },
+      200,
+      (a, b) => a.q === b.q
+    );
+    renderHistory();
+  }
+  function renderHistory(filter) {
+    const box = nodes.historyList;
+    box.innerHTML = '';
+    const kw = (filter || '').toLowerCase();
+    const list = state.history.filter(h => !kw || h.q.toLowerCase().includes(kw));
+    if (!list.length) {
+      box.appendChild(el('div', 'gct-empty', '暂无历史。在控制台执行查询后自动收集，或在工作台手动保存。'));
+      return;
+    }
+    for (const h of list.slice(0, 60)) {
+      const item = el('div', 'gct-item');
+      const lang = DQL.detectLang(h.q);
+      const meta = el('div', 'gct-item-meta',
+        (lang ? '[' + lang + '] ' : '') + fmtTime(h.t) + (h.d ? ' · ' + h.d + 'ms' : ''));
+      const q = el('div', 'gct-item-q', h.q.length > 120 ? h.q.slice(0, 120) + ' …' : h.q);
+      q.title = h.q;
+      const acts = el('div', 'gct-item-acts');
+      const btnLoad = el('button', 'gct-btn gct-btn-mini', '载入');
+      btnLoad.onclick = () => { setEditor(h.q); switchTab('work'); };
+      const btnSave = el('button', 'gct-btn gct-btn-mini', '存片段');
+      btnSave.onclick = async () => {
+        const name = window.prompt('片段名称：', h.q.slice(0, 20));
+        if (name) await addSnippet(name, h.q);
+      };
+      acts.appendChild(btnLoad);
+      acts.appendChild(btnSave);
+      item.appendChild(meta);
+      item.appendChild(q);
+      item.appendChild(acts);
+      box.appendChild(item);
+    }
+  }
+
+  /* ---------- 片段库 ---------- */
+  async function addSnippet(name, q) {
+    state.snippets = await Store.unshiftCap(
+      'snippets',
+      { name, q, t: Date.now() },
+      100,
+      (a, b) => a.name === b.name
+    );
+    renderSnippets();
+  }
+  function renderSnippets() {
+    const box = nodes.snipList;
+    box.innerHTML = '';
+    if (!state.snippets.length) {
+      box.appendChild(el('div', 'gct-empty', '暂无片段。在工作台写好查询后点「存入片段」。'));
+      return;
+    }
+    for (const s of state.snippets) {
+      const item = el('div', 'gct-item');
+      const meta = el('div', 'gct-item-meta', s.name);
+      meta.style.fontWeight = '600';
+      const q = el('div', 'gct-item-q', s.q.length > 120 ? s.q.slice(0, 120) + ' …' : s.q);
+      q.title = s.q;
+      const acts = el('div', 'gct-item-acts');
+      const btnLoad = el('button', 'gct-btn gct-btn-mini', '载入');
+      btnLoad.onclick = () => { setEditor(s.q); switchTab('work'); };
+      const btnDel = el('button', 'gct-btn gct-btn-mini gct-btn-danger', '删除');
+      btnDel.onclick = async () => {
+        state.snippets = state.snippets.filter(x => x.name !== s.name);
+        await Store.set('snippets', state.snippets);
+        renderSnippets();
+      };
+      acts.appendChild(btnLoad);
+      acts.appendChild(btnDel);
+      item.appendChild(meta);
+      item.appendChild(q);
+      item.appendChild(acts);
+      box.appendChild(item);
+    }
+  }
+
+  /* ---------- 统计 / 成本透视 ---------- */
+  function freshStats() {
+    return { date: today(), count: 0, totalMs: 0, lastMs: 0, scanBytes: 0 };
+  }
+  async function onTiming(info) {
+    if (!settings.timingEnabled) return;
+    if (!state.stats || state.stats.date !== today()) state.stats = freshStats();
+    state.stats.count += 1;
+    state.stats.totalMs += info.duration || 0;
+    state.stats.lastMs = info.duration || 0;
+    if (info.scan) state.stats.scanBytes += info.scan;
+    await Store.set('stats', state.stats);
+    renderStats();
+    if (settings.autoHistory && info.query) pushHistory(info.query, info.duration);
+  }
+  function renderStats() {
+    const s = state.stats || freshStats();
+    const avg = s.count ? Math.round(s.totalMs / s.count) : 0;
+    const scanMB = s.scanBytes ? (s.scanBytes / 1024 / 1024) : 0;
+    const cost = (settings.pricePerGB > 0 && scanMB > 0)
+      ? '¥' + (scanMB / 1024 * settings.pricePerGB).toFixed(4)
+      : '—（在设置里填写单价并确保接口返回扫描量）';
+    nodes.statsBox.innerHTML = '';
+    const rows = [
+      ['今日查询次数', String(s.count)],
+      ['最近一次耗时', s.lastMs ? s.lastMs + ' ms' : '—'],
+      ['今日平均耗时', avg ? avg + ' ms' : '—'],
+      ['今日估算扫描量', scanMB ? scanMB.toFixed(2) + ' MB' : '—'],
+      ['今日估算费用', cost]
+    ];
+    for (const [k, v] of rows) {
+      const r = el('div', 'gct-stat-row');
+      r.appendChild(el('span', 'gct-stat-k', k));
+      r.appendChild(el('span', 'gct-stat-v', v));
+      nodes.statsBox.appendChild(r);
+    }
+    nodes.statsBox.appendChild(el('div', 'gct-tip',
+      '说明：耗时通过页面请求计时获得；扫描量依赖接口返回字段，未返回时显示 —。'));
+  }
+
+  /* ---------- AI 生成 / 优化 ---------- */
+  function extractStmt(text) {
+    const m = String(text || '').match(/```[a-zA-Z]*\n?([\s\S]*?)```/);
+    return (m ? m[1] : text || '').trim();
+  }
+
+  /* mode: 'gen'（中文描述→语句） | 'improve'（优化工作台当前语句） */
+  async function runAI(mode) {
+    const isGen = mode !== 'improve';
+    const input = isGen ? nodes.aiDesc.value.trim() : nodes.input.value.trim();
+    if (!input) {
+      switchTab('ai');
+      nodes.aiStatus.textContent = isGen ? '请先输入中文描述。' : '工作台是空的，请先写入或粘贴一条要优化的语句。';
+      return;
+    }
+    if (!settings.aiKey) {
+      switchTab('ai');
+      nodes.aiStatus.textContent = '请先在「设置」里填写 AI 接口 Key（支持 OpenAI 兼容接口，如 DeepSeek/通义）。';
+      return;
+    }
+    const isExtRuntime = (typeof chrome !== 'undefined') && !!(chrome.runtime && chrome.runtime.id);
+    if (!isExtRuntime) {
+      switchTab('ai');
+      nodes.aiStatus.textContent = 'Demo 模式无法发起请求，请以扩展方式加载后使用。';
+      return;
+    }
+    if (!isGen) switchTab('ai');
+    nodes.aiBtn.disabled = true;
+    nodes.aiStatus.textContent = isGen ? '生成中…' : '优化分析中…';
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: 'GCT_AI',
+        payload: {
+          baseUrl: settings.aiBase,
+          apiKey: settings.aiKey,
+          model: settings.aiModel,
+          prompt: input,
+          mode: isGen ? 'gen' : 'improve'
+        }
+      });
+      if (resp && resp.ok) {
+        const raw = (resp.text || '').trim();
+        const stmt = extractStmt(raw);
+        nodes.aiOut.textContent = raw;
+        nodes.aiOutWrap.style.display = raw ? '' : 'none';
+        if (isGen) {
+          if (stmt) {
+            setEditor(stmt);
+            nodes.aiStatus.textContent = '已生成并填入工作台（自动识别 DQL/PromQL），可编辑后回填。';
+            switchTab('work');
+          } else {
+            nodes.aiStatus.textContent = '模型返回为空，请换个描述再试。';
+          }
+        } else {
+          nodes.aiStatus.textContent = stmt
+            ? '优化建议如下，确认后点「填入工作台」替换原语句（原语句已存入历史）。'
+            : '模型返回为空。';
+          if (stmt) pushHistory(input, 0);
+        }
+      } else {
+        nodes.aiStatus.textContent = '请求失败：' + ((resp && resp.error) || '未知错误');
+      }
+    } catch (e) {
+      nodes.aiStatus.textContent = '请求失败：' + e.message;
+    }
+    nodes.aiBtn.disabled = false;
+  }
+
+  /* ---------- 设置 ---------- */
+  function renderSettings() {
+    const box = nodes.settingsBox;
+    box.innerHTML = '';
+    function field(label, key, type, ph) {
+      const row = el('label', 'gct-field');
+      row.appendChild(el('span', 'gct-field-k', label));
+      const inp = el('input', 'gct-field-v');
+      inp.type = type || 'text';
+      if (type === 'checkbox') inp.checked = !!settings[key];
+      else inp.value = settings[key];
+      if (ph) inp.placeholder = ph;
+      inp.dataset.key = key;
+      row.appendChild(inp);
+      return row;
+    }
+    box.appendChild(field('启用浮动面板', 'panelEnabled', 'checkbox'));
+    box.appendChild(field('查询耗时统计', 'timingEnabled', 'checkbox'));
+    box.appendChild(field('自动收集历史', 'autoHistory', 'checkbox'));
+    box.appendChild(field('AI Base URL', 'aiBase', 'text', 'https://api.deepseek.com/v1'));
+    box.appendChild(field('AI 模型', 'aiModel', 'text', 'deepseek-chat'));
+    box.appendChild(field('AI API Key', 'aiKey', 'password', 'sk-...'));
+    box.appendChild(field('日志单价(¥/GB)', 'pricePerGB', 'number', '0 表示不估算'));
+    const save = el('button', 'gct-btn gct-btn-primary', '保存设置');
+    save.onclick = async () => {
+      box.querySelectorAll('input').forEach(inp => {
+        const k = inp.dataset.key;
+        if (!k) return;
+        if (inp.type === 'checkbox') settings[k] = inp.checked;
+        else if (inp.type === 'number') settings[k] = parseFloat(inp.value) || 0;
+        else settings[k] = inp.value.trim();
+      });
+      await Store.set('settings', settings);
+      applySettings();
+      save.textContent = '已保存 ✓';
+      setTimeout(() => { save.textContent = '保存设置'; }, 1200);
+    };
+    box.appendChild(save);
+    box.appendChild(el('div', 'gct-tip',
+      'AI 生成使用你自带 Key 的 OpenAI 兼容接口，Key 只存在本机浏览器存储，请求由扩展后台直接发往你配置的服务商。'));
+  }
+  function applySettings() {
+    if (nodes.launcher) nodes.launcher.style.display = settings.panelEnabled ? '' : 'none';
+    if (!settings.panelEnabled) hidePanel();
+  }
+
+  /* ---------- 面板框架 ---------- */
+  function switchTab(name) {
+    nodes.panel.dataset.tab = name;
+    nodes.tabbar.querySelectorAll('button').forEach(b => {
+      b.classList.toggle('gct-tab-on', b.dataset.tab === name);
+    });
+    nodes.body.querySelectorAll('.gct-page').forEach(p => {
+      p.style.display = p.dataset.page === name ? '' : 'none';
+    });
+  }
+  function showPanel() { nodes.panel.style.display = ''; }
+  function hidePanel() { nodes.panel.style.display = 'none'; }
+  function togglePanel() {
+    nodes.panel.style.display = nodes.panel.style.display === 'none' ? '' : 'none';
+  }
+
+  function makeDraggable(handle, target) {
+    let sx = 0, sy = 0, ox = 0, oy = 0, on = false;
+    handle.addEventListener('mousedown', e => {
+      if (e.target.closest('button')) return;
+      on = true; sx = e.clientX; sy = e.clientY;
+      const r = target.getBoundingClientRect();
+      ox = r.left; oy = r.top;
+      target.style.right = 'auto';
+      target.style.bottom = 'auto';
+      target.style.left = ox + 'px';
+      target.style.top = oy + 'px';
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', e => {
+      if (!on) return;
+      target.style.left = (ox + e.clientX - sx) + 'px';
+      target.style.top = (oy + e.clientY - sy) + 'px';
+    });
+    window.addEventListener('mouseup', () => { on = false; });
+  }
+
+  function buildUI() {
+    /* 启动按钮 */
+    nodes.launcher = el('button', 'gct-launcher', 'DQL');
+    nodes.launcher.title = '观测云控制台助手 (Ctrl/⌘+Shift+K)';
+    nodes.launcher.onclick = togglePanel;
+    document.documentElement.appendChild(nodes.launcher);
+
+    /* 面板 */
+    nodes.panel = el('div', 'gct-panel');
+    nodes.panel.style.display = 'none';
+
+    const header = el('div', 'gct-head');
+    header.appendChild(el('span', 'gct-title', '观测云控制台助手'));
+    const btnClose = el('button', 'gct-close', '×');
+    btnClose.onclick = hidePanel;
+    header.appendChild(btnClose);
+    nodes.panel.appendChild(header);
+
+    nodes.tabbar = el('div', 'gct-tabs');
+    for (const [key, label] of TABS) {
+      const b = el('button', 'gct-tab', label);
+      b.dataset.tab = key;
+      b.onclick = () => switchTab(key);
+      nodes.tabbar.appendChild(b);
+    }
+    nodes.panel.appendChild(nodes.tabbar);
+
+    nodes.body = el('div', 'gct-body');
+    nodes.panel.appendChild(nodes.body);
+
+    /* 工作台页 */
+    const pageWork = el('div', 'gct-page');
+    pageWork.dataset.page = 'work';
+    const editor = el('div', 'gct-editor');
+    nodes.hl = el('pre', 'gct-hl');
+    nodes.input = el('textarea', 'gct-input');
+    nodes.input.spellcheck = false;
+    nodes.input.placeholder = '在这里编写 / 粘贴 DQL，例如：\nM::`cpu` (`usage_idle` AS `idle`) BY `host` LIMIT 10';
+    editor.appendChild(nodes.hl);
+    editor.appendChild(nodes.input);
+    pageWork.appendChild(editor);
+    nodes.input.addEventListener('input', refreshHL);
+    nodes.input.addEventListener('scroll', syncScroll);
+    nodes.input.addEventListener('keydown', e => {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const ta = e.target, s = ta.selectionStart;
+        ta.value = ta.value.slice(0, s) + '  ' + ta.value.slice(ta.selectionEnd);
+        ta.selectionStart = ta.selectionEnd = s + 2;
+        refreshHL();
+      }
+    });
+
+    const bar = el('div', 'gct-toolbar');
+    const bFmt = el('button', 'gct-btn', '格式化');
+    bFmt.onclick = () => setEditor(DQL.format(nodes.input.value));
+    const bCopy = el('button', 'gct-btn', '复制');
+    bCopy.onclick = async () => {
+      try { await navigator.clipboard.writeText(nodes.input.value); bCopy.textContent = '已复制 ✓'; }
+      catch (e) { nodes.input.select(); document.execCommand('copy'); bCopy.textContent = '已复制 ✓'; }
+      setTimeout(() => { bCopy.textContent = '复制'; }, 1200);
+    };
+    const bRead = el('button', 'gct-btn', '读取控制台');
+    bRead.onclick = () => { if (refs.read) setEditor(refs.read() || ''); };
+    const bWrite = el('button', 'gct-btn gct-btn-primary', '回填到控制台');
+    bWrite.onclick = () => {
+      if (refs.write) {
+        refs.write(nodes.input.value);
+        pushHistory(nodes.input.value, 0);
+        bWrite.textContent = '已回填 ✓';
+        setTimeout(() => { bWrite.textContent = '回填到控制台'; }, 1200);
+      }
+    };
+    const bSnip = el('button', 'gct-btn', '存入片段');
+    bSnip.onclick = async () => {
+      const q = nodes.input.value.trim();
+      if (!q) return;
+      const name = window.prompt('片段名称：', q.slice(0, 20));
+      if (name) { await addSnippet(name, q); bSnip.textContent = '已存 ✓'; setTimeout(() => { bSnip.textContent = '存入片段'; }, 1200); }
+    };
+    const bOpt = el('button', 'gct-btn', 'AI 优化');
+    bOpt.title = '让 AI 分析并改进工作台里的 DQL / PromQL 语句';
+    bOpt.onclick = () => runAI('improve');
+    for (const b of [bFmt, bCopy, bRead, bWrite, bSnip, bOpt]) bar.appendChild(b);
+    pageWork.appendChild(bar);
+    nodes.body.appendChild(pageWork);
+
+    /* 历史页 */
+    const pageHis = el('div', 'gct-page');
+    pageHis.dataset.page = 'history';
+    const hisBar = el('div', 'gct-toolbar');
+    const search = el('input', 'gct-search');
+    search.placeholder = '搜索历史…';
+    search.oninput = () => renderHistory(search.value);
+    const bClear = el('button', 'gct-btn gct-btn-danger', '清空');
+    bClear.onclick = async () => {
+      if (!window.confirm('清空全部查询历史？')) return;
+      state.history = [];
+      await Store.set('history', []);
+      renderHistory();
+    };
+    hisBar.appendChild(search);
+    hisBar.appendChild(bClear);
+    pageHis.appendChild(hisBar);
+    nodes.historyList = el('div', 'gct-list');
+    pageHis.appendChild(nodes.historyList);
+    nodes.body.appendChild(pageHis);
+
+    /* 片段页 */
+    const pageSnip = el('div', 'gct-page');
+    pageSnip.dataset.page = 'snip';
+    nodes.snipList = el('div', 'gct-list');
+    pageSnip.appendChild(nodes.snipList);
+    nodes.body.appendChild(pageSnip);
+
+    /* AI 页 */
+    const pageAI = el('div', 'gct-page');
+    pageAI.dataset.page = 'ai';
+    pageAI.appendChild(el('div', 'gct-tip',
+      '用中文描述你想查什么，自动生成 DQL / PromQL（描述里提到 PromQL 即生成 PromQL）。想改进已有语句，用工作台里的「AI 优化」。'));
+    nodes.aiDesc = el('textarea', 'gct-ai-desc');
+    nodes.aiDesc.placeholder = '例如：查最近一小时状态码是 5xx 最多的 10 个接口';
+    pageAI.appendChild(nodes.aiDesc);
+    nodes.aiBtn = el('button', 'gct-btn gct-btn-primary', '生成语句');
+    nodes.aiBtn.onclick = () => runAI('gen');
+    pageAI.appendChild(nodes.aiBtn);
+    nodes.aiStatus = el('div', 'gct-tip');
+    pageAI.appendChild(nodes.aiStatus);
+    nodes.aiOutWrap = el('div', 'gct-ai-out-wrap');
+    nodes.aiOutWrap.style.display = 'none';
+    nodes.aiOut = el('pre', 'gct-ai-out');
+    const aiActs = el('div', 'gct-toolbar');
+    const bApply = el('button', 'gct-btn gct-btn-primary', '填入工作台');
+    bApply.onclick = () => {
+      const stmt = extractStmt(nodes.aiOut.textContent);
+      if (stmt) { setEditor(stmt); switchTab('work'); }
+    };
+    const bCopyAI = el('button', 'gct-btn', '复制');
+    bCopyAI.onclick = async () => {
+      try { await navigator.clipboard.writeText(nodes.aiOut.textContent); bCopyAI.textContent = '已复制 ✓'; }
+      catch (e) { bCopyAI.textContent = '复制失败'; }
+      setTimeout(() => { bCopyAI.textContent = '复制'; }, 1200);
+    };
+    aiActs.appendChild(bApply);
+    aiActs.appendChild(bCopyAI);
+    nodes.aiOutWrap.appendChild(nodes.aiOut);
+    nodes.aiOutWrap.appendChild(aiActs);
+    pageAI.appendChild(nodes.aiOutWrap);
+    nodes.body.appendChild(pageAI);
+
+    /* 统计页 */
+    const pageStats = el('div', 'gct-page');
+    pageStats.dataset.page = 'stats';
+    nodes.statsBox = el('div', 'gct-stats');
+    pageStats.appendChild(nodes.statsBox);
+    nodes.body.appendChild(pageStats);
+
+    /* 设置页 */
+    const pageSet = el('div', 'gct-page');
+    pageSet.dataset.page = 'settings';
+    nodes.settingsBox = el('div', 'gct-settings');
+    pageSet.appendChild(nodes.settingsBox);
+    nodes.body.appendChild(pageSet);
+
+    document.documentElement.appendChild(nodes.panel);
+    makeDraggable(header, nodes.panel);
+    switchTab('work');
+  }
+
+  /* ---------- 对外挂载 ---------- */
+  async function mount(opts) {
+    refs.read = opts.read;
+    refs.write = opts.write;
+    settings = Object.assign({}, DEFAULT_SETTINGS, await Store.get('settings', {}));
+    state.history = await Store.get('history', []);
+    state.snippets = await Store.get('snippets', []);
+    state.stats = await Store.get('stats', freshStats());
+    buildUI();
+    refreshHL();
+    renderHistory();
+    renderSnippets();
+    renderStats();
+    renderSettings();
+    applySettings();
+
+    Store.onChanged(ch => {
+      if (ch.settings) {
+        settings = Object.assign({}, DEFAULT_SETTINGS, ch.settings);
+        applySettings();
+        renderSettings();
+      }
+    });
+
+    /* 接收 MAIN world 注入脚本发来的查询计时 */
+    window.addEventListener('message', e => {
+      const d = e.data;
+      if (!d || d.source !== 'GCT' || d.type !== 'TIMING') return;
+      onTiming(d);
+    });
+
+    /* 快捷键 Ctrl/⌘ + Shift + K */
+    window.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (settings.panelEnabled) togglePanel();
+      }
+    });
+  }
+
+  window.GCT = { mount };
+})();

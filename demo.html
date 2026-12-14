@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>观测云控制台（模拟）- GCT 插件 Demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 13px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #0f172a;
+    background: #f1f5f9;
+  }
+  .topbar {
+    height: 48px;
+    background: #1e293b;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 20px;
+  }
+  .topbar .logo { font-weight: 700; }
+  .topbar .badge {
+    font-size: 11px; background: #f59e0b; color: #1e293b;
+    padding: 1px 8px; border-radius: 10px; font-weight: 600;
+  }
+  .main { max-width: 860px; margin: 24px auto; padding: 0 16px; }
+  .card {
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
+    padding: 18px; margin-bottom: 16px;
+  }
+  .card h2 { font-size: 14px; margin: 0 0 12px; }
+  textarea {
+    width: 100%; min-height: 110px; resize: vertical;
+    border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px;
+    font: 12.5px/1.6 Menlo, Consolas, monospace; outline: none;
+  }
+  textarea:focus { border-color: #2563eb; }
+  .btn {
+    margin-top: 10px; border: none; border-radius: 6px;
+    background: #2563eb; color: #fff; padding: 7px 18px;
+    font-size: 13px; cursor: pointer;
+  }
+  .btn:hover { background: #1d4ed8; }
+  .result {
+    margin-top: 12px; padding: 10px 12px; border-radius: 8px;
+    background: #f8fafc; border: 1px dashed #cbd5e1;
+    font: 12px/1.5 Menlo, Consolas, monospace; color: #475569;
+    white-space: pre-wrap; min-height: 20px;
+  }
+  .hint { color: #64748b; font-size: 12px; }
+  code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="logo">观测云控制台</span>
+    <span class="badge">模拟环境</span>
+    <span style="font-size:12px;color:#94a3b8">本页面仅用于演示 GCT 插件，非真实控制台</span>
+  </div>
+
+  <div class="main">
+    <div class="card">
+      <h2>日志查看器 · DQL 查询</h2>
+      <textarea id="fake-dql" spellcheck="false">L::`nginx`(`host`, `message`) { `status` = '200' } [1h] LIMIT 100</textarea>
+      <button class="btn" id="fake-run">查询</button>
+      <span class="hint" style="margin-left:10px">点「查询」会模拟接口耗时，插件的统计/历史功能会同步记录</span>
+      <div class="result" id="fake-result">（查询结果区域）</div>
+    </div>
+
+    <div class="card">
+      <h2>体验说明</h2>
+      <p class="hint">
+        1. 右下角蓝色 <code>DQL</code> 按钮（或按 <code>Ctrl/⌘ + Shift + K</code>）呼出工作台；<br>
+        2. 「工作台」页体验语法高亮与格式化，编辑后点「回填到控制台」会写回上面的输入框；<br>
+        3. 点上方「查询」按钮后，打开「历史」「统计」页查看自动记录与耗时/成本透视；<br>
+        4. 「AI 生成」页在 Demo 模式下不可用——以扩展方式加载后，配置自己的 OpenAI 兼容 Key 即可使用；<br>
+        5. 本页数据存在浏览器 localStorage，刷新不丢失。
+      </p>
+    </div>
+  </div>
+
+  <script>
+    /* demo 模式标记：告诉 content.js 目标输入框 */
+    window.GCT_DEMO = { target: '#fake-dql' };
+
+    /* 模拟一次查询请求：随机耗时 + 随机扫描量，postMessage 通知插件 */
+    document.getElementById('fake-run').addEventListener('click', function () {
+      var btn = this;
+      var result = document.getElementById('fake-result');
+      var q = document.getElementById('fake-dql').value;
+      btn.disabled = true;
+      result.textContent = '查询中…';
+      var duration = 180 + Math.round(Math.random() * 900);
+      var scan = Math.round((0.5 + Math.random() * 40) * 1024 * 1024); /* 0.5~40MB */
+      setTimeout(function () {
+        btn.disabled = false;
+        result.textContent = '返回 ' + (50 + Math.floor(Math.random() * 950)) + ' 行 · 耗时 '
+          + duration + 'ms · 扫描 ' + (scan / 1024 / 1024).toFixed(1) + 'MB（模拟数据）';
+        window.postMessage({
+          source: 'GCT',
+          type: 'TIMING',
+          url: '/demo/api/v1/dql/query',
+          duration: duration,
+          ok: true,
+          query: q,
+          scan: scan
+        }, '*');
+      }, duration);
+    });
+  </script>
+
+  <!-- 直接复用扩展的模块（demo 下 Store 自动退回 localStorage） -->
+  <script src="content/dql.js"></script>
+  <script src="content/store.js"></script>
+  <script src="content/panel.js"></script>
+  <script src="content/content.js"></script>
+</body>
+</html>
