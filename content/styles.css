@@ -153,6 +153,20 @@
 .gct-syntax-ok { color: #15803d; }
 .gct-syntax-err { color: #b91c1c; font-weight: 600; }
 
+/* ---- 上下文失效提示 ---- */
+.gct-warn {
+  margin: 8px 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.gct-warn-invalid {
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+}
+
 /* ---- 工具条 / 按钮 ---- */
 .gct-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .gct-btn {

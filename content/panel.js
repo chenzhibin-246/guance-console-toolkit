@@ -327,7 +327,13 @@
         nodes.aiStatus.textContent = '请求失败：' + ((resp && resp.error) || '未知错误');
       }
     } catch (e) {
-      nodes.aiStatus.textContent = '请求失败：' + e.message;
+      const msg = String((e && e.message) || e || '');
+      if (/Extension context invalidated|message port closed|Receiving end does not exist/i.test(msg)) {
+        nodes.aiStatus.textContent = '扩展已更新，本页脚本已失效：请按 F5 刷新页面后重试。';
+        showInvalidBanner();
+      } else {
+        nodes.aiStatus.textContent = '请求失败：' + msg;
+      }
     }
     nodes.aiBtn.disabled = false;
   }
@@ -379,6 +385,15 @@
   }
 
   /* ---------- 面板框架 ---------- */
+  /* 扩展上下文失效（重载扩展但页面未刷新）时的明确提示 */
+  function showInvalidBanner() {
+    if (!nodes.panel || !nodes.body) return;
+    if (nodes.panel.querySelector('.gct-warn-invalid')) return;
+    const b = el('div', 'gct-warn gct-warn-invalid',
+      '扩展已更新：本页仍在运行旧脚本，历史/统计无法写入。请按 F5 刷新页面。');
+    nodes.panel.insertBefore(b, nodes.body);
+  }
+
   function switchTab(name) {
     nodes.panel.dataset.tab = name;
     nodes.tabbar.querySelectorAll('button').forEach(b => {
@@ -659,6 +674,10 @@
         renderSettings();
       }
     });
+
+    /* 扩展被重载后，旧页面的脚本会失去 chrome API 上下文 —— 明确提示而不是抛错 */
+    if (Store.onInvalidated) Store.onInvalidated(showInvalidBanner);
+    if (Store.isInvalidated && Store.isInvalidated()) showInvalidBanner();
 
     /* 接收 MAIN world 注入脚本发来的查询计时 / 诊断 */
     window.addEventListener('message', e => {
