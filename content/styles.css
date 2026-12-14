@@ -47,7 +47,8 @@
   cursor: move;
   user-select: none;
 }
-.gct-title { font-weight: 600; font-size: 13px; }
+.gct-title { font-weight: 600; font-size: 13px; flex: 1; }
+.gct-ver { font-size: 10px; color: #94a3b8; margin-right: 6px; }
 .gct-close {
   border: none;
   background: transparent;

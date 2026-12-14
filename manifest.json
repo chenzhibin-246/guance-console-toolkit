@@ -1,10 +1,14 @@
 {
   "manifest_version": 3,
   "name": "观测云控制台助手 GCT",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "观测云控制台增强：DQL 语法高亮/格式化、查询历史与片段库、查询耗时/成本透视、AI 生成 DQL（自带 Key）。",
-  "permissions": ["storage"],
-  "host_permissions": ["https://*/*"],
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
@@ -31,7 +35,9 @@
         "content/panel.js",
         "content/content.js"
       ],
-      "css": ["content/styles.css"],
+      "css": [
+        "content/styles.css"
+      ],
       "run_at": "document_idle"
     },
     {
@@ -41,7 +47,9 @@
         "http://localhost/*",
         "http://127.0.0.1/*"
       ],
-      "js": ["inject/main.js"],
+      "js": [
+        "inject/main.js"
+      ],
       "world": "MAIN",
       "run_at": "document_start"
     }

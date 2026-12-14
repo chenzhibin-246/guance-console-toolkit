@@ -406,6 +406,7 @@
 
     const header = el('div', 'gct-head');
     header.appendChild(el('span', 'gct-title', '观测云控制台助手'));
+    header.appendChild(el('span', 'gct-ver', 'v' + (window.GCT_VERSION || '0.3.1')));
     const btnClose = el('button', 'gct-close', '×');
     btnClose.onclick = hidePanel;
     header.appendChild(btnClose);
@@ -456,7 +457,18 @@
       setTimeout(() => { bCopy.textContent = '复制'; }, 1200);
     };
     const bRead = el('button', 'gct-btn', '读取控制台');
-    bRead.onclick = () => { if (refs.read) setEditor(refs.read() || ''); };
+    bRead.onclick = () => {
+      if (!refs.read) return;
+      const v = (refs.read() || '').trim();
+      if (!v) {
+        bRead.textContent = '没读到内容';
+        setTimeout(() => { bRead.textContent = '读取控制台'; }, 1600);
+        return;
+      }
+      setEditor(v);
+      bRead.textContent = '已读取 ✓';
+      setTimeout(() => { bRead.textContent = '读取控制台'; }, 1200);
+    };
     const bWrite = el('button', 'gct-btn gct-btn-primary', '回填到控制台');
     bWrite.onclick = () => {
       if (refs.write) {
