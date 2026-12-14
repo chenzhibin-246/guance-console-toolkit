@@ -43,9 +43,18 @@
   }
 
   /* ---------- 编辑器（textarea 透明叠加 + pre 高亮） ---------- */
+  function syncEditorScroll() {
+    try {
+      nodes.hl.scrollTop = nodes.input.scrollTop;
+      nodes.hl.scrollLeft = nodes.input.scrollLeft;
+    } catch (e) { /* ignore */ }
+  }
   function refreshHL() {
     const v = nodes.input.value;
     nodes.hl.innerHTML = DQL.highlightHTML(v) + '\n';
+    /* 重建高亮层会让它的滚动位置归零/滞后，必须立刻对齐输入层，否则光标与文字错位 */
+    syncEditorScroll();
+    if (window.requestAnimationFrame) requestAnimationFrame(syncEditorScroll);
     updateSyntax();
   }
   /* 实时语法检查：工作台下方一行状态，回填前也用它兜底 */
