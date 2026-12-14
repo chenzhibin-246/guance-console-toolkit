@@ -67,6 +67,16 @@
     if (window.requestAnimationFrame) requestAnimationFrame(syncEditorScroll);
     updateSyntax();
   }
+  /* DQL <-> PromQL 转换的临时提示（显示在语法检查那一行，5 秒后恢复语法状态） */
+  let convTimer = 0;
+  function showConv(msg, isErr) {
+    if (!nodes.syntax) return;
+    nodes.syntax.className = 'gct-syntax ' + (isErr ? 'gct-syntax-err' : 'gct-syntax-ok');
+    nodes.syntax.textContent = isErr ? '转换失败：' + msg : '已转换 · ' + msg;
+    clearTimeout(convTimer);
+    convTimer = setTimeout(() => { updateSyntax(); }, 5000);
+  }
+
   /* 输入/删除过程中显示原生 textarea 文字（绝对不会错位）；只有未聚焦时才叠加高亮 */
   function onEditorInput() {
     showHL(false);
@@ -596,7 +606,33 @@
     const bOpt = el('button', 'gct-btn', 'AI 优化');
     bOpt.title = '让 AI 分析并改进工作台里的 DQL / PromQL 语句';
     bOpt.onclick = () => runAI('improve');
-    for (const b of [bFmt, bCopy, bRead, bWrite, bSnip, bOpt]) bar.appendChild(b);
+
+    /* DQL <-> PromQL 互转 */
+    const bToPql = el('button', 'gct-btn', '转 PromQL');
+    bToPql.title = '把工作台里的 DQL 指标语句转换成 PromQL';
+    bToPql.onclick = () => {
+      const v = nodes.input.value.trim();
+      if (!v) { showConv('工作台为空', true); return; }
+      const r = DQL.toPromQL(v);
+      if (!r.ok) { showConv(r.error, true); return; }
+      setEditor(r.text);
+      bToPql.textContent = '已转换 ✓';
+      setTimeout(() => { bToPql.textContent = '转 PromQL'; }, 1200);
+      showConv('DQL → PromQL' + (r.warnings.length ? '（' + r.warnings.join('；') + '）' : ''), false);
+    };
+    const bToDql = el('button', 'gct-btn', '转 DQL');
+    bToDql.title = '把工作台里的 PromQL 转换成 DQL 指标语句';
+    bToDql.onclick = () => {
+      const v = nodes.input.value.trim();
+      if (!v) { showConv('工作台为空', true); return; }
+      const r = DQL.toDQL(v);
+      if (!r.ok) { showConv(r.error, true); return; }
+      setEditor(r.text);
+      bToDql.textContent = '已转换 ✓';
+      setTimeout(() => { bToDql.textContent = '转 DQL'; }, 1200);
+      showConv('PromQL → DQL' + (r.warnings.length ? '（' + r.warnings.join('；') + '）' : ''), false);
+    };
+    for (const b of [bFmt, bCopy, bRead, bWrite, bSnip, bOpt, bToPql, bToDql]) bar.appendChild(b);
     pageWork.appendChild(bar);
     nodes.body.appendChild(pageWork);
 

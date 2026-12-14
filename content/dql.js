@@ -334,9 +334,232 @@
     return { ok: errors.length === 0, lang, errors, warnings };
   }
 
+  /* ================= DQL <-> PromQL 互转 =================
+     说明：两种语言表达能力不完全等价（窗口、多指标聚合、LIMIT 等），
+     转换结果用于“照着一改”，warnings 会列出被忽略/需人工核对的部分。 */
+  function stripTick(s) { return String(s || '').trim().replace(/^`+|`+$/g, ''); }
+  function tick(s) { return '`' + stripTick(s) + '`'; }
+
+  function matchBalanced(src, openIdx) {
+    let depth = 0, inTick = false, inS = false, inD = false;
+    for (let i = openIdx; i < src.length; i++) {
+      const c = src[i];
+      if (c === '\\') { i++; continue; }
+      if (inTick) { if (c === '`') inTick = false; continue; }
+      if (inS) { if (c === "'") inS = false; continue; }
+      if (inD) { if (c === '"') inD = false; continue; }
+      if (c === '`') { inTick = true; continue; }
+      if (c === "'") { inS = true; continue; }
+      if (c === '"') { inD = true; continue; }
+      if (c === '(') depth++;
+      else if (c === ')') { depth--; if (depth === 0) return i; }
+    }
+    return -1;
+  }
+
+  const DQL2PQL_FN = {
+    avg: 'avg', min: 'min', max: 'max', sum: 'sum', count: 'count',
+    rate_over_count: 'rate', increase_over_count: 'increase',
+    derivative: 'deriv', moving_avg: 'avg_over_time',
+    last: 'last_over_time', first: 'first_over_time',
+    max_over_count: 'max_over_time', min_over_count: 'min_over_time',
+    sum_over_count: 'sum_over_time', count_over_count: 'count_over_time',
+    abs: 'abs', count_distinct: 'count'
+  };
+  const PQL2DQL_FN = {
+    avg: 'avg', min: 'min', max: 'max', sum: 'sum', count: 'count',
+    rate: 'rate_over_count', irate: 'rate_over_count', increase: 'increase_over_count',
+    deriv: 'derivative', avg_over_time: 'moving_avg',
+    last_over_time: 'last', first_over_time: 'first',
+    max_over_time: 'max_over_count', min_over_time: 'min_over_count',
+    sum_over_time: 'sum_over_count', count_over_time: 'count_over_count',
+    abs: 'abs', delta: 'derivative', idelta: 'derivative'
+  };
+  const RANGE_FNS = ['rate', 'irate', 'increase', 'deriv', 'delta', 'idelta',
+    'avg_over_time', 'last_over_time', 'first_over_time', 'max_over_time',
+    'min_over_time', 'sum_over_time', 'count_over_time'];
+
+  /* 解析 M::measurement:(agg(field) [AS alias]) { tag = 'v' } [1h] BY tag1, tag2 [LIMIT n] */
+  function parseDqlMetric(src) {
+    let s = String(src || '').trim().replace(/\s+/g, ' ');
+    if (!/^[A-Za-z]{1,2}\s*::/.test(s)) return null;
+    s = s.replace(/^[A-Za-z]{1,2}\s*::\s*/, '');
+
+    const mm = s.match(/^(`[^`]*`|[^\s:(]+)/);
+    if (!mm) return null;
+    const measurement = stripTick(mm[1]);
+    s = s.slice(mm[0].length).trim();
+    if (s.startsWith(':')) s = s.slice(1).trim();
+    if (!s.startsWith('(')) {
+      /* 允许 M::`cpu`(avg(`x`)) 这种缺冒号写法；若确实不是括号起始则不可解析 */
+      return null;
+    }
+    const close = matchBalanced(s, 0);
+    if (close < 0) return null;
+    const inner = s.slice(1, close).trim();
+    s = s.slice(close + 1).trim();
+
+    const am = inner.match(/^([A-Za-z_]\w*)\s*\(([\s\S]*)\)\s*(?:AS\s+(`[^`]+`|[^\s]+))?$/i);
+    if (!am) return null;
+    const agg = am[1].toLowerCase();
+    const fields = am[2].split(',').map(x => stripTick(x.trim())).filter(Boolean);
+    const alias = am[3] ? stripTick(am[3]) : '';
+
+    /* 过滤条件 { tag = 'v', k2 =~ 'v' }（可出现在聚合括号之后或 BY 之前） */
+    const labels = [];
+    const fm = s.match(/^\{\s*([\s\S]*?)\s*\}/);
+    if (fm) {
+      for (const part of fm[1].split(',')) {
+        const kv = part.match(/^\s*(`[^`]*`|[A-Za-z_][\w-]*)\s*(=|!=|=~|!~|IN|NOT IN)\s*(['"])(.*?)\3\s*$/i);
+        if (kv) labels.push({ k: stripTick(kv[1]), op: kv[2], v: kv[4] });
+      }
+      s = s.slice(fm[0].length).trim();
+    }
+
+    let range = '';
+    const rm = s.match(/^\[([0-9]+[smhdwy])\]/i);
+    if (rm) range = rm[1];
+
+    let by = [];
+    const bm = s.match(/BY\s+([\s\S]+?)(?=\s+LIMIT\b|\s*$)/i);
+    if (bm) by = bm[1].split(',').map(x => stripTick(x.trim())).filter(Boolean);
+
+    let limit = 0;
+    const lm = s.match(/LIMIT\s+(\d+)/i);
+    if (lm) limit = parseInt(lm[1], 10);
+
+    return { measurement, agg, fields, alias, labels, by, range, limit };
+  }
+
+  /* DQL 指标语句 → PromQL */
+  function toPromQL(src) {
+    const p = parseDqlMetric(src);
+    if (!p) {
+      return { ok: false, error: '只支持 M:: 开头的指标 DQL，例如 M::`cpu`(avg(`usage_idle`)) BY `host`' };
+    }
+    const warnings = [];
+    if (p.fields.length > 1) {
+      warnings.push('DQL 含多个字段，PromQL 只能取第一个字段 ' + p.fields[0]);
+    }
+    const field = p.fields[0] || 'value';
+    const metric = p.measurement + '_' + field;
+    const fn = DQL2PQL_FN[p.agg] || p.agg;
+    const isRange = RANGE_FNS.indexOf(fn) >= 0;
+    const win = p.range || '5m';
+
+    const matchers = p.labels.map(l => l.k + l.op + JSON.stringify(l.v)).join(', ');
+    const sel = metric + (matchers ? '{' + matchers + '}' : '');
+    let expr = isRange ? fn + '(' + sel + '[' + win + '])' : fn + '(' + sel + ')';
+    if (p.by.length) expr += ' by (' + p.by.join(', ') + ')';
+    if (p.limit) warnings.push('PromQL 不支持 LIMIT，已去掉（可在 Grafana 面板里设置 Max data points）');
+    if (p.alias) warnings.push('字段别名 ' + p.alias + ' 在 PromQL 里用不着，已忽略');
+    if (p.labels.some(l => /IN/i.test(l.op))) warnings.push('IN 过滤条件无法直接等价为 PromQL matcher，请手工改成正则 =~');
+    if (!p.fields.length) warnings.push('未解析到指标字段，已用 value 占位');
+    return { ok: true, text: expr, warnings };
+  }
+
+  function parsePqlMatchers(raw) {
+    const out = [];
+    const re = /(`?[A-Za-z_][\w-]*`?)\s*(=|!=|=~|!~)\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m;
+    while ((m = re.exec(raw))) {
+      out.push({ k: stripTick(m[1]), op: m[2], v: m[3] != null ? m[3] : m[4] });
+    }
+    return out;
+  }
+
+  /* PromQL → DQL 指标语句 */
+  function toDQL(src) {
+    let s = String(src || '').trim().replace(/\s+/g, ' ');
+    if (!s) return { ok: false, error: '内容为空' };
+    if (/^[A-Za-z]{1,2}\s*::/.test(s)) {
+      return { ok: false, error: '这已经是 DQL 了，请点「转 PromQL」' };
+    }
+    const warnings = [];
+
+    let agg = '';
+    let by = [];
+    let inner = s;
+
+    /* 形态 A：sum by (host) ( rate(...) ) */
+    let m = s.match(/^([A-Za-z_]\w*)\s+by\s*\(([^)]*)\)\s*\(([\s\S]+)\)$/i);
+    if (m) {
+      agg = m[1];
+      by = m[2].split(',').map(x => stripTick(x)).filter(Boolean);
+      inner = m[3];
+    } else {
+      /* 形态 B：sum ( rate(...) ) by (host) */
+      m = s.match(/^([A-Za-z_]\w*)\s*\(([\s\S]+)\)\s*by\s*\(([^)]*)\)$/i);
+      if (m) {
+        agg = m[1];
+        inner = m[2];
+        by = m[3].split(',').map(x => stripTick(x)).filter(Boolean);
+      }
+    }
+
+    /* 内层可能是 rate(...)，也可能是裸选择器 */
+    let fn = '';
+    const m2 = inner.match(/^([A-Za-z_]\w*)\s*\(([\s\S]+)\)$/);
+    if (m2) {
+      fn = m2[1];
+      inner = m2[2];
+    }
+    inner = inner.trim();
+
+    const sel = inner.match(/^([A-Za-z_:][\w:]*)\s*(?:\{([^}]*)\})?\s*(?:\[([^\]]+)\])?$/);
+    if (!sel) {
+      return { ok: false, error: '暂时只支持「聚合函数(指标{标签}[范围])」这类 PromQL 表达式' };
+    }
+    const metric = sel[1];
+    const labels = parsePqlMatchers(sel[2] || '');
+    const range = (sel[3] || '').trim();
+
+    /* 内层函数（rate/increase...）优先：DQL 的聚合是单层的，外层 sum 组合无法直接表达 */
+    let dqlFn = 'last';
+    const innerFn = fn ? fn.toLowerCase() : '';
+    const outerAgg = agg ? agg.toLowerCase() : '';
+    if (innerFn && PQL2DQL_FN[innerFn]) {
+      dqlFn = PQL2DQL_FN[innerFn];
+      if (outerAgg) {
+        warnings.push('PromQL 外层聚合 ' + agg + ' + 内层 ' + fn + ' 在 DQL 单层聚合里没有直接等价，已按 ' + fn + ' 转换；要再做 ' + agg + ' 请用观测云表达式查询');
+      }
+    } else if (outerAgg && PQL2DQL_FN[outerAgg]) {
+      dqlFn = PQL2DQL_FN[outerAgg];
+    } else if (outerAgg) {
+      dqlFn = outerAgg;
+    }
+    if (!agg && !fn) warnings.push('未识别到聚合函数，默认用 last() 取最新值');
+    if (innerFn && !PQL2DQL_FN[innerFn] && outerAgg) warnings.push('内层函数 ' + fn + ' 没有等价 DQL 函数，已忽略');
+
+    /* 指标名按第一个下划线拆成 指标集 + 指标：kube_pod_restarts → kube_pod / restarts */
+    let measurement = metric;
+    let field = 'value';
+    const us = metric.indexOf('_');
+    if (us > 0) {
+      measurement = metric.slice(0, us);
+      field = metric.slice(us + 1);
+      if (metric.indexOf('_', us + 1) > 0) {
+        warnings.push('指标名 ' + metric + ' 含多个下划线，已按第一个拆成 ' + measurement + ' / ' + field + '，若实际指标集不同请手动改');
+      }
+    } else {
+      warnings.push('指标名不含下划线，字段用 value 占位，请改成实际字段名');
+    }
+
+    const tickedM = tick(measurement);
+    const tickedF = tick(field);
+    let out = 'M::' + tickedM + ':(' + dqlFn + '(' + tickedF + '))';
+    if (labels.length) {
+      out += ' { ' + labels.map(l => tick(l.k) + ' ' + l.op + " '" + l.v + "'").join(', ') + ' }';
+    }
+    if (range) out += ' [' + range + ']';
+    if (by.length) out += ' BY ' + by.map(tick).join(', ');
+    return { ok: true, text: out, warnings };
+  }
+
   window.DQL = {
     tokenize, tokenizePQL, detectLang, highlightHTML, format,
     formatDQL, formatPQL, extractQuery, findScanBytes, validate,
+    toPromQL, toDQL,
     KEYWORDS, FUNCTIONS, PQL_KEYWORDS, PQL_FUNCS
   };
 })();

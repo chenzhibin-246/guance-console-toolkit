@@ -13,6 +13,7 @@
 | 耗时 / 成本透视 | MAIN world 注入包装 `fetch` / `XHR`，统计今日查询次数、平均耗时、估算扫描量与费用 |
 | AI 生成语句 | 中文描述 → DQL 或 PromQL，自带 OpenAI 兼容 Key（DeepSeek / 通义等），请求走后台中转 |
 | AI 优化语句 | 把当前语句发给 AI，返回改进后的语句 + 最多 3 条理由，可用统计页耗时对比验证优化效果 |
+| DQL ⇄ PromQL 互转 | 工作台「转 PromQL」「转 DQL」按钮：`M::measurement:(agg(field)) BY tags` 与 `agg(metric{labels}[range]) by (tags)` 双向转换；函数映射、过滤条件、分组、时间窗口都会带上，不等价的部分（如 LIMIT、外层聚合）给出提示 |
 
 ## 安装
 
