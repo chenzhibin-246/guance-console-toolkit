@@ -27,7 +27,7 @@
   let settings = Object.assign({}, DEFAULT_SETTINGS);
   let refs = { read: null, write: null };
   let nodes = {};
-  let state = { history: [], snippets: [], stats: null, traces: [] };
+  let state = { history: [], snippets: [], stats: null, traces: [], lastQuery: '' };
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -207,6 +207,7 @@
   }
   async function onTiming(info) {
     if (!settings.timingEnabled) return;
+    if (info.query) state.lastQuery = info.query;
     if (!state.stats || state.stats.date !== today()) state.stats = freshStats();
     state.stats.count += 1;
     state.stats.totalMs += info.duration || 0;
@@ -546,15 +547,22 @@
     const bRead = el('button', 'gct-btn', '读取控制台');
     bRead.onclick = () => {
       if (!refs.read) return;
-      const v = (refs.read() || '').trim();
+      let v = (refs.read() || '').trim();
+      let fromReq = false;
+      /* 可视化模式没有 DQL 文本编辑器：读不到（或读到的不是语句）就回退到最近一次实际执行的查询 */
+      const looksStmt = v && (/[A-Za-z]{1,2}::/.test(v) || /^[A-Za-z_]+\s*\(/.test(v));
+      if (!looksStmt && state.lastQuery) {
+        v = state.lastQuery;
+        fromReq = true;
+      }
       if (!v) {
         bRead.textContent = '没读到内容';
         setTimeout(() => { bRead.textContent = '读取控制台'; }, 1600);
         return;
       }
       setEditor(v);
-      bRead.textContent = '已读取 ✓';
-      setTimeout(() => { bRead.textContent = '读取控制台'; }, 1200);
+      bRead.textContent = fromReq ? '已取最近查询 ✓' : '已读取 ✓';
+      setTimeout(() => { bRead.textContent = '读取控制台'; }, 1400);
     };
     const bWrite = el('button', 'gct-btn gct-btn-primary', '回填到控制台');
     bWrite.onclick = () => {

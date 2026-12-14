@@ -38,7 +38,14 @@
   }
   function textOf(n) {
     if (n.value != null) return n.value;
-    return n.innerText != null ? n.innerText : (n.textContent || '');
+    /* CodeMirror 6：每行是 .cm-line，textContent 不带换行，逐行拼；innerText 在编辑器里会丢字，不能用 */
+    if (n.querySelectorAll) {
+      const lines = n.querySelectorAll('.cm-line');
+      if (lines.length) {
+        return Array.prototype.map.call(lines, function (l) { return l.textContent; }).join('\n');
+      }
+    }
+    return n.textContent != null ? n.textContent : '';
   }
 
   function pickFrom(selectors) {
@@ -74,40 +81,90 @@
     return textOf(target);
   }
 
-  function write(text) {
-    if (!target || !document.contains(target)) target = findTarget();
-    if (!target) {
-      window.alert('未找到控制台的查询编辑器。请先打开一个查看器 / 指标分析页面。');
-      return;
+  /* 可视化模式（简单查询表单）没有 DQL 文本编辑器：找「展开查询编辑器」按钮切到文本模式 */
+  function findExpandBtn() {
+    const btns = document.querySelectorAll('button, a');
+    for (const b of btns) {
+      if (isOwnNode(b)) continue;
+      const label = (b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + (b.textContent || '');
+      if (/展开查询编辑器|展开编辑/.test(label)) return b;
     }
-    target.focus();
-    if (target.value != null) {
+    return null;
+  }
+
+  function normalize(s) {
+    return String(s || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function doWrite(el, text) {
+    el.focus();
+    if (el.value != null) {
       /* 走原生 setter，兼容 React/Vue 受控组件 */
-      const proto = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value');
-      if (setter && setter.set) setter.set.call(target, text);
-      else target.value = text;
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      target.dispatchEvent(new Event('change', { bubbles: true }));
+      if (setter && setter.set) setter.set.call(el, text);
+      else el.value = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
       return;
     }
-    /* contenteditable：全选后 insertText，触发 beforeinput，CodeMirror/Monaco 才会同步内部状态 */
+
+    /* contenteditable（CodeMirror 等）：不要直接改 textContent，会破坏编辑器内部 DOM/状态。
+       依次尝试：全选 + insertText → 模拟粘贴 → 再 insertText。 */
     try {
       const sel = window.getSelection();
       const range = document.createRange();
-      range.selectNodeContents(target);
+      range.selectNodeContents(el);
       sel.removeAllRanges();
       sel.addRange(range);
-      let ok = false;
-      try { ok = document.execCommand('insertText', false, text); } catch (e) { ok = false; }
-      if (!ok || textOf(target).trim() !== text.trim()) {
-        target.textContent = text;
-        target.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+    } catch (e) { /* ignore */ }
+
+    try {
+      document.execCommand('insertText', false, text);
+    } catch (e) { /* ignore */ }
+    if (normalize(textOf(el)) === normalize(text)) return;
+
+    /* 回退：合成 paste 事件（CodeMirror 会读取 clipboardData 并替换选区） */
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      el.dispatchEvent(new ClipboardEvent('paste', {
+        clipboardData: dt, bubbles: true, cancelable: true
+      }));
+    } catch (e) { /* ignore */ }
+    if (normalize(textOf(el)) === normalize(text)) return;
+
+    /* 最后手段：逐字符键盘事件（CodeMirror 原生处理，不破坏内部结构） */
+    try {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      for (let i = 0; i < text.length; i++) {
+        el.dispatchEvent(new InputEvent('beforeinput', {
+          bubbles: true, cancelable: true, inputType: 'insertText', data: text[i]
+        }));
       }
-    } catch (e) {
-      target.textContent = text;
-      target.dispatchEvent(new Event('input', { bubbles: true }));
+    } catch (e) { /* ignore */ }
+  }
+
+  function write(text) {
+    if (!target || !document.contains(target)) target = findTarget();
+    if (target) { doWrite(target, text); return; }
+
+    /* 当前可能处于可视化编辑模式：自动展开 DQL 编辑器后再写 */
+    const btn = findExpandBtn();
+    if (btn) {
+      btn.click();
+      setTimeout(() => {
+        target = findTarget();
+        if (target) doWrite(target, text);
+        else window.alert('已点击「展开查询编辑器」，但没找到 DQL 输入框，请再点一次「回填到控制台」。');
+      }, 500);
+      return;
     }
+    window.alert('未找到控制台的查询编辑器。请先打开一个查看器 / 指标分析页面。');
   }
 
   /* SPA 页面编辑器可能被重建，兜底刷新引用 */
