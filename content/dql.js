@@ -379,6 +379,10 @@
     'avg_over_time', 'last_over_time', 'first_over_time', 'max_over_time',
     'min_over_time', 'sum_over_time', 'count_over_time'];
 
+  /* DQL→PromQL 时记下「指标集_字段」的原始边界（如 kube_pod_restarts → kube_pod / restarts），
+     PromQL→DQL 反向转换时优先复用，避免按第一个下划线拆错（同一页面会话内有效） */
+  const metricNameCache = {};
+
   /* 解析 M::measurement:(agg(field) [AS alias]) { tag = 'v' } [1h] BY tag1, tag2 [LIMIT n] */
   function parseDqlMetric(src) {
     let s = String(src || '').trim().replace(/\s+/g, ' ');
@@ -443,6 +447,8 @@
     }
     const field = p.fields[0] || 'value';
     const metric = p.measurement + '_' + field;
+    /* 记下原始边界，回环转换时还原 */
+    metricNameCache[metric] = { measurement: p.measurement, field };
     const fn = DQL2PQL_FN[p.agg] || p.agg;
     const isRange = RANGE_FNS.indexOf(fn) >= 0;
     const win = p.range || '5m';
@@ -548,18 +554,24 @@
     if (!agg && !fn) warnings.push('未识别到聚合函数，默认用 last() 取最新值');
     if (innerFn && !PQL2DQL_FN[innerFn] && outerAgg) warnings.push('内层函数 ' + fn + ' 没有等价 DQL 函数，已忽略');
 
-    /* 指标名按第一个下划线拆成 指标集 + 指标：kube_pod_restarts → kube_pod / restarts */
+    /* 指标名拆成 指标集 + 指标：优先用 DQL→PromQL 时缓存的原始边界，否则按第一个下划线拆 */
     let measurement = metric;
     let field = 'value';
-    const us = metric.indexOf('_');
-    if (us > 0) {
-      measurement = metric.slice(0, us);
-      field = metric.slice(us + 1);
-      if (metric.indexOf('_', us + 1) > 0) {
-        warnings.push('指标名 ' + metric + ' 含多个下划线，已按第一个拆成 ' + measurement + ' / ' + field + '，若实际指标集不同请手动改');
-      }
+    const cached = metricNameCache[metric];
+    if (cached) {
+      measurement = cached.measurement;
+      field = cached.field;
     } else {
-      warnings.push('指标名不含下划线，字段用 value 占位，请改成实际字段名');
+      const us = metric.indexOf('_');
+      if (us > 0) {
+        measurement = metric.slice(0, us);
+        field = metric.slice(us + 1);
+        if (metric.indexOf('_', us + 1) > 0) {
+          warnings.push('指标名 ' + metric + ' 含多个下划线，已按第一个拆成 ' + measurement + ' / ' + field + '；若实际是 ' + metric.slice(0, metric.lastIndexOf('_')) + ' / ' + metric.slice(metric.lastIndexOf('_') + 1) + ' 请手动改');
+        }
+      } else {
+        warnings.push('指标名不含下划线，字段用 value 占位，请改成实际字段名');
+      }
     }
 
     const tickedM = tick(measurement);
