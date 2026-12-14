@@ -21,8 +21,8 @@
 3. 点「加载已解压的扩展程序」，选择本仓库目录；
 4. 打开观测云控制台任意查看器页面，按 `Ctrl/⌘ + Shift + K`（或点右下角蓝色 DQL 按钮）呼出工作台。
 
-> 仓库默认不附带二进制图标，clone 后可零步骤加载（Chrome 使用默认图标）。
-> 想用自定义图标：`python3 tools/make_icons.py`，脚本会生成 3 个 PNG 并自动补上 `manifest.json` 的 `icons` 声明，然后刷新扩展即可。
+> 仓库已附带 `icons/` 下的 3 个 PNG 图标，clone 后可零步骤加载。
+> 想换图标：改 `tools/make_icons.py` 里的配色/形状后运行 `python3 tools/make_icons.py` 重新生成，再到 `chrome://extensions` 刷新扩展即可（脚本会在 `manifest.json` 缺少 `icons` 声明时自动补上）。
 
 ## 目录结构
 
