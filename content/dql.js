@@ -449,8 +449,25 @@
 
     const matchers = p.labels.map(l => l.k + l.op + JSON.stringify(l.v)).join(', ');
     const sel = metric + (matchers ? '{' + matchers + '}' : '');
-    let expr = isRange ? fn + '(' + sel + '[' + win + '])' : fn + '(' + sel + ')';
-    if (p.by.length) expr += ' by (' + p.by.join(', ') + ')';
+    let expr;
+    if (isRange) {
+      /* rate()/increase() 等是区间函数，PromQL 里 by 只能跟在聚合运算符后：
+         rate(x[5m]) by (host) 非法，要写成 sum by (host) (rate(x[5m])) */
+      const inner = fn + '(' + sel + '[' + win + '])';
+      if (p.by.length) {
+        expr = 'sum by (' + p.by.join(', ') + ') (' + inner + ')';
+        warnings.push('PromQL 的 ' + fn + '() 不能直接跟 by，已改写为 sum by (...) 分组聚合（需要 avg/max 可自行替换）');
+      } else {
+        expr = inner;
+      }
+    } else {
+      /* 聚合运算符 likewise 统一用前置 by 写法：avg by (host) (x)，兼容性最好 */
+      if (p.by.length) {
+        expr = fn + ' by (' + p.by.join(', ') + ') (' + sel + ')';
+      } else {
+        expr = fn + '(' + sel + ')';
+      }
+    }
     if (p.limit) warnings.push('PromQL 不支持 LIMIT，已去掉（可在 Grafana 面板里设置 Max data points）');
     if (p.alias) warnings.push('字段别名 ' + p.alias + ' 在 PromQL 里用不着，已忽略');
     if (p.labels.some(l => /IN/i.test(l.op))) warnings.push('IN 过滤条件无法直接等价为 PromQL matcher，请手工改成正则 =~');
