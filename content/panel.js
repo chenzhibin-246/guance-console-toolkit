@@ -394,6 +394,13 @@
     box.appendChild(field('日志单价(¥/GB)', 'pricePerGB', 'number', '0 表示不估算'));
     const save = el('button', 'gct-btn gct-btn-primary', '保存设置');
     save.onclick = async () => {
+      /* 扩展已重载而页面未刷新时，storage 已失效：不能再假装保存成功 */
+      if (Store.isInvalidated && Store.isInvalidated()) {
+        showInvalidBanner();
+        save.textContent = '扩展已更新，请先按 F5 再保存';
+        setTimeout(() => { save.textContent = '保存设置'; }, 2200);
+        return;
+      }
       box.querySelectorAll('input').forEach(inp => {
         const k = inp.dataset.key;
         if (!k) return;
@@ -402,9 +409,14 @@
         else settings[k] = inp.value.trim();
       });
       await Store.set('settings', settings);
-      applySettings();
-      save.textContent = '已保存 ✓';
-      setTimeout(() => { save.textContent = '保存设置'; }, 1200);
+      if (Store.isInvalidated && Store.isInvalidated()) {
+        showInvalidBanner();
+        save.textContent = '未写入扩展存储，请 F5 后重存';
+      } else {
+        applySettings();
+        save.textContent = '已保存 ✓';
+      }
+      setTimeout(() => { save.textContent = '保存设置'; }, 1800);
     };
     box.appendChild(save);
     box.appendChild(el('div', 'gct-tip',
