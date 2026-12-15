@@ -264,25 +264,32 @@
   async function runAI(mode) {
     const isGen = mode !== 'improve';
     const input = isGen ? nodes.aiDesc.value.trim() : nodes.input.value.trim();
+    /* gen 用 AI 页的状态行；improve 就地在工作台提示，不跳页 */
+    const say = (msg, err) => { if (isGen) nodes.aiStatus.textContent = msg; else showConv(msg, !!err); };
+
     if (!input) {
-      switchTab('ai');
-      nodes.aiStatus.textContent = isGen ? '请先输入中文描述。' : '工作台是空的，请先写入或粘贴一条要优化的语句。';
+      say(isGen ? '请先输入中文描述。' : '工作台是空的，请先写入或读取一条要优化的语句', !isGen);
       return;
     }
     if (!settings.aiKey) {
-      switchTab('ai');
-      nodes.aiStatus.textContent = '请先在「设置」里填写 AI 接口 Key（支持 OpenAI 兼容接口，如 DeepSeek/通义）。';
+      say('请先在「设置」里填写 AI 接口 Key（支持 OpenAI 兼容接口，如 DeepSeek/通义）。', !isGen);
       return;
     }
     const isExtRuntime = (typeof chrome !== 'undefined') && !!(chrome.runtime && chrome.runtime.id);
     if (!isExtRuntime) {
-      switchTab('ai');
-      nodes.aiStatus.textContent = 'Demo 模式无法发起请求，请以扩展方式加载后使用。';
+      say('Demo 模式无法发起请求，请以扩展方式加载后使用。', !isGen);
       return;
     }
-    if (!isGen) switchTab('ai');
-    nodes.aiBtn.disabled = true;
-    nodes.aiStatus.textContent = isGen ? '生成中…' : '优化分析中…';
+
+    if (isGen) {
+      nodes.aiBtn.disabled = true;
+      nodes.aiStatus.textContent = '生成中…';
+    } else {
+      if (nodes.optBox) nodes.optBox.style.display = 'none';
+      if (nodes.optBtn) { nodes.optBtn.disabled = true; nodes.optBtn.textContent = '优化中…'; }
+      showConv('AI 分析中…稍候', false);
+    }
+
     try {
       const resp = await chrome.runtime.sendMessage({
         type: 'GCT_AI',
@@ -297,9 +304,9 @@
       if (resp && resp.ok) {
         const raw = (resp.text || '').trim();
         const stmt = extractStmt(raw);
-        nodes.aiOut.textContent = raw;
-        nodes.aiOutWrap.style.display = raw ? '' : 'none';
         if (isGen) {
+          nodes.aiOut.textContent = raw;
+          nodes.aiOutWrap.style.display = raw ? '' : 'none';
           if (stmt) {
             setEditor(stmt);
             nodes.aiStatus.textContent = '已生成并填入工作台（自动识别 DQL/PromQL），可编辑后回填。';
@@ -308,24 +315,34 @@
             nodes.aiStatus.textContent = '模型返回为空，请换个描述再试。';
           }
         } else {
-          nodes.aiStatus.textContent = stmt
-            ? '优化建议如下，确认后点「填入工作台」替换原语句（原语句已存入历史）。'
-            : '模型返回为空。';
-          if (stmt) pushHistory(input, 0);
+          /* AI 优化：结果就地显示在工作台下方，不跳转到 AI 生成页 */
+          if (raw) {
+            nodes.optOut.textContent = raw;
+            nodes.optBox.style.display = '';
+            pushHistory(input, 0);
+            showConv(stmt ? '优化完成，确认后点「替换到工作台」' : '返回内容里没识别到语句，请看下方建议', false);
+          } else {
+            showConv('模型返回为空，请再试一次', true);
+          }
         }
       } else {
-        nodes.aiStatus.textContent = '请求失败：' + ((resp && resp.error) || '未知错误');
+        say('请求失败：' + ((resp && resp.error) || '未知错误'), !isGen);
       }
     } catch (e) {
       const msg = String((e && e.message) || e || '');
       if (/Extension context invalidated|message port closed|Receiving end does not exist/i.test(msg)) {
-        nodes.aiStatus.textContent = '扩展已更新，本页脚本已失效：请按 F5 刷新页面后重试。';
+        say('扩展已更新，本页脚本已失效：请按 F5 刷新页面后重试。', !isGen);
         showInvalidBanner();
       } else {
-        nodes.aiStatus.textContent = '请求失败：' + msg;
+        say('请求失败：' + msg, !isGen);
       }
     }
-    nodes.aiBtn.disabled = false;
+    if (isGen) {
+      nodes.aiBtn.disabled = false;
+    } else if (nodes.optBtn) {
+      nodes.optBtn.disabled = false;
+      nodes.optBtn.textContent = 'AI 优化';
+    }
   }
 
   /* ---------- 设置 ---------- */
@@ -481,6 +498,36 @@
     pageWork.appendChild(editor);
     nodes.syntax = el('div', 'gct-syntax', '');
     pageWork.appendChild(nodes.syntax);
+
+    /* AI 优化结果（就地显示在工作台下方，不跳转到 AI 生成页） */
+    nodes.optBox = el('div', 'gct-opt-box');
+    nodes.optBox.style.display = 'none';
+    nodes.optBox.appendChild(el('div', 'gct-opt-title', 'AI 优化建议'));
+    nodes.optOut = el('pre', 'gct-opt-out');
+    nodes.optBox.appendChild(nodes.optOut);
+    const optActs = el('div', 'gct-toolbar');
+    const bOptApply = el('button', 'gct-btn gct-btn-primary', '替换到工作台');
+    bOptApply.onclick = () => {
+      const stmt = extractStmt(nodes.optOut.textContent);
+      if (!stmt) return;
+      setEditor(stmt);
+      nodes.optBox.style.display = 'none';
+      showConv('已替换为优化后的语句', false);
+    };
+    const bOptCopy = el('button', 'gct-btn', '复制');
+    bOptCopy.onclick = async () => {
+      try { await navigator.clipboard.writeText(nodes.optOut.textContent); bOptCopy.textContent = '已复制 ✓'; }
+      catch (e) { bOptCopy.textContent = '复制失败'; }
+      setTimeout(() => { bOptCopy.textContent = '复制'; }, 1200);
+    };
+    const bOptClose = el('button', 'gct-btn', '关闭');
+    bOptClose.onclick = () => { nodes.optBox.style.display = 'none'; };
+    optActs.appendChild(bOptApply);
+    optActs.appendChild(bOptCopy);
+    optActs.appendChild(bOptClose);
+    nodes.optBox.appendChild(optActs);
+    pageWork.appendChild(nodes.optBox);
+
     nodes.input.addEventListener('input', onEditorInput);
     nodes.input.addEventListener('focus', () => showHL(false));
     nodes.input.addEventListener('blur', () => { refreshHL(); syncEditorScroll(); showHL(true); });
@@ -549,8 +596,9 @@
       }
     };
     const bOpt = el('button', 'gct-btn', 'AI 优化');
-    bOpt.title = '让 AI 分析并改进工作台里的 DQL / PromQL 语句';
+    bOpt.title = '让 AI 分析并改进工作台里现有的 DQL / PromQL 语句（结果显示在工作台下方）';
     bOpt.onclick = () => runAI('improve');
+    nodes.optBtn = bOpt;
 
     /* DQL <-> PromQL 互转 */
     const bToPql = el('button', 'gct-btn', '转 PromQL');

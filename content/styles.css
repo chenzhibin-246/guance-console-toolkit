@@ -158,6 +158,25 @@
 .gct-syntax-ok { color: #15803d; }
 .gct-syntax-err { color: #b91c1c; font-weight: 600; }
 
+/* ---- AI 优化结果（工作台内显示） ---- */
+.gct-opt-box {
+  margin: 8px 0 2px;
+  padding: 8px 10px;
+  border: 1px solid #93c5fd;
+  border-radius: 8px;
+  background: #eff6ff;
+}
+.gct-opt-title { margin-bottom: 6px; font-size: 12px; font-weight: 600; color: #1d4ed8; }
+.gct-opt-out {
+  margin: 0 0 8px;
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font: 11.5px/1.5 "SF Mono", Menlo, Consolas, monospace;
+  color: #0f172a;
+}
+
 /* ---- 上下文失效提示 ---- */
 .gct-warn {
   margin: 8px 12px;
