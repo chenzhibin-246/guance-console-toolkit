@@ -18,7 +18,7 @@
     timingEnabled: true,
     autoHistory: true,
     aiBase: 'https://api.deepseek.com/v1',
-    aiModel: 'deepseek-chat',
+    aiModel: 'deepseek-v4-pro',
     aiKey: '',
     pricePerGB: 0
   };
@@ -386,7 +386,7 @@
     box.appendChild(field('查询耗时统计', 'timingEnabled', 'checkbox'));
     box.appendChild(field('自动收集历史', 'autoHistory', 'checkbox'));
     box.appendChild(field('AI Base URL', 'aiBase', 'text', 'https://api.deepseek.com/v1'));
-    box.appendChild(field('AI 模型', 'aiModel', 'text', 'deepseek-chat'));
+    box.appendChild(field('AI 模型', 'aiModel', 'text', '如 deepseek-v4-pro（区分大小写）'));
     box.appendChild(field('AI API Key', 'aiKey', 'password', 'sk-...'));
     box.appendChild(field('日志单价(¥/GB)', 'pricePerGB', 'number', '0 表示不估算'));
     const save = el('button', 'gct-btn gct-btn-primary', '保存设置');
@@ -417,7 +417,7 @@
     };
     box.appendChild(save);
     box.appendChild(el('div', 'gct-tip',
-      'AI 生成使用你自带 Key 的 OpenAI 兼容接口，Key 只存在本机浏览器存储，请求由扩展后台直接发往你配置的服务商。'));
+      '模型名按服务商文档原样填、区分大小写（DeepSeek 当前为 deepseek-v4-pro / deepseek-flash，不要填成 DeepSeek-V4-Pro 这种版本号写法）。AI 生成使用你自带 Key 的 OpenAI 兼容接口，Key 只存在本机浏览器存储，请求由扩展后台直接发往你配置的服务商。'));
   }
   function applySettings() {
     if (nodes.launcher) nodes.launcher.style.display = settings.panelEnabled ? '' : 'none';

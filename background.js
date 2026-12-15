@@ -56,7 +56,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       });
       if (!r.ok) {
         const t = await r.text();
-        throw new Error('HTTP ' + r.status + '：' + t.slice(0, 200));
+        let detail = t.slice(0, 300);
+        try {
+          const ej = JSON.parse(t);
+          const em = ej && ej.error && (ej.error.message || ej.error);
+          if (em) detail = String(em).slice(0, 300);
+        } catch (e2) { /* 不是 JSON，保留原文 */ }
+        /* 模型名不支持：直接告诉用户该填什么（常见于大小写填错，如 DeepSeek-V4-Pro vs deepseek-v4-pro） */
+        const mm = /supported API model names are (.+?), but/i.exec(detail);
+        if (mm) {
+          const list = mm[1].split(',').map(x => x.trim()).filter(Boolean).join(' 或 ');
+          throw new Error('模型名不对：你填的「' + model + '」不被支持。请到「设置」把「AI 模型」改成 ' + list + '（区分大小写，全小写）');
+        }
+        throw new Error('HTTP ' + r.status + '：' + detail);
       }
       const j = await r.json();
       const text = j && j.choices && j.choices[0] && j.choices[0].message

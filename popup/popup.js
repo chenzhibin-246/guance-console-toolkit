@@ -8,7 +8,7 @@
     timingEnabled: true,
     autoHistory: true,
     aiBase: 'https://api.deepseek.com/v1',
-    aiModel: 'deepseek-chat',
+    aiModel: 'deepseek-v4-pro',
     aiKey: '',
     pricePerGB: 0
   };

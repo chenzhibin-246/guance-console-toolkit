@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "观测云控制台助手 GCT",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "description": "观测云控制台增强：DQL 语法高亮/格式化、查询历史与片段库、查询耗时/成本透视、AI 生成 DQL（自带 Key）。",
   "permissions": [
     "storage"
