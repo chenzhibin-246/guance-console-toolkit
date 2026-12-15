@@ -17,7 +17,8 @@ const PROMPT_GEN = [
   '- 正则过滤一律用 re(\'正则\') 函数：{ `status` = re(\'^5[0-9]{2}$\') }；不要写 =~ /正则/、不要写 LIKE',
   '- 过滤运算符：= != > >= < <= in(...) not in(...) re(\'正则\')，逻辑用 AND / OR / NOT；字段名用反引号包裹',
   '- 聚合函数：count(*) avg() sum() max() min() last() first() percentile(95) 等，配合 BY `维度` 分组',
-  '- 链路常用字段：service、resource（接口/资源名）、status（或 http.status_code，按实际 schema）、duration、trace_id、error_message',
+  '- 链路常用字段：service（服务）、resource（接口/资源名）、code（HTTP 状态码，5xx 用 `code` = re(\'^5[0-9]{2}$\') 或 `code` >= 500）、status（错误状态，值如 ok / error）、duration、trace_id、error_message',
+  '- 注意区分：status 是错误状态（ok/error），HTTP 状态码用 code，不要把 5xx 过滤写成 status',
   '- 时间范围写在过滤条件之后：[15m] [1h] [now-1h:now] [10m:now-5m]',
   '- 结尾可跟 ORDER BY `字段` DESC、LIMIT n、SLIMIT、SOFFSET 等',
   'PromQL 语法概要：',
@@ -28,7 +29,9 @@ const PROMPT_GEN = [
   '中文：查最近一小时各主机的 CPU 空闲率平均值',
   'DQL：M::`cpu`:(avg(`usage_idle`)) { `host` = exists() } [1h] BY `host`',
   '中文：查最近 15 分钟接口 5xx 的链路',
-  'DQL：T::re(\'.*\'):(count(*)) { `status` = re(\'^5[0-9]{2}$\') } [15m] BY `resource` LIMIT 20',
+  'DQL：T::re(\'.*\'):(count(*)) { `code` = re(\'^5[0-9]{2}$\') } [15m] BY `resource` LIMIT 20',
+  '中文：查最近 15 分钟失败的链路',
+  'DQL：T::re(\'.*\'):(count(*)) { `status` = \'error\' } [15m] BY `service` LIMIT 20',
   '中文：查最近 15 分钟 nginx 日志里 5xx 的条数',
   'DQL：L::`nginx`:(count(*)) { `status` = re(\'^5[0-9]{2}$\') } [15m]',
   '中文：用 PromQL 查 5 分钟内各 job 的 http 请求速率',
@@ -41,7 +44,7 @@ const PROMPT_IMPROVE = [
   '第二步：输出两部分——',
   '1. 改进后的语句（放在代码块中，保持语言不变）',
   '2. 最多 3 条简短理由，说明优化点（常见方向：缩小时间范围、避免全量正则、减少返回字段、加 LIMIT、用聚合替代原文检索、过滤条件前置、PromQL 用 rate 而非 increase 等）',
-  'DQL 语法红线（改后的语句必须满足）：数据源写具体名称或 re(\'正则\')，不能是 *；正则过滤用 re(\'正则\') 而不是 =~ /.../；时间范围形如 [15m]；链路 T::、日志 L::、指标 M:: 不要混淆。',
+  'DQL 语法红线（改后的语句必须满足）：数据源写具体名称或 re(\'正则\')，不能是 *；正则过滤用 re(\'正则\') 而不是 =~ /.../；时间范围形如 [15m]；链路 T::、日志 L::、指标 M:: 不要混淆；链路里 code 是 HTTP 状态码、status 是错误状态（ok/error），过滤 5xx 用 code 而不是 status。',
   '如果原语句已经很好，直接说明并原样返回。'
 ].join('\n');
 

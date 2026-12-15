@@ -322,6 +322,10 @@
       if (/[=!]~\s*\//.test(text)) {
         errors.push('正则过滤请用 re(\'正则\') 写法，如 `status` = re(\'^5[0-9]{2}$\')，不支持 =~ /.../');
       }
+      /* 链路追踪 T::：status 是错误状态（ok/error），HTTP 状态码字段是 code */
+      if (/^\s*T\s*::/i.test(text) && /`?status`?\s*=\s*(?:re\s*\(\s*['"]|['"])\^?5/.test(text)) {
+        warnings.push('链路追踪里 `status` 是错误状态（ok/error），HTTP 状态码请用 `code`，例如 { `code` = re(\'^5[0-9]{2}$\') }');
+      }
       const mLimit = text.match(/\bLIMIT\s+(\S+)/i);
       if (mLimit && !/^\d+[,)]?/.test(mLimit[1])) {
         errors.push('LIMIT 后面应为整数，当前是 ' + mLimit[1]);
