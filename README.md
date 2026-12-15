@@ -9,7 +9,7 @@
 | 功能 | 说明 |
 | --- | --- |
 | 语法高亮 / 格式化 | 自写词法分析器，自动识别 DQL 与 PromQL；关键字、函数、命名空间、时间范围分色；一键格式化 |
-| 查询历史 + 片段库 | 拦截页面查询请求，自动收集语句并标注 `[DQL]` / `[PromQL]`；可搜索、载入、命名收藏 |
+| 查询历史 | 拦截页面查询请求，自动收集语句并标注 `[DQL]` / `[PromQL]` / `[指标]`；可搜索、载入、清空 |
 | 耗时 / 成本透视 | MAIN world 注入包装 `fetch` / `XHR`，统计今日查询次数、平均耗时、估算扫描量与费用 |
 | AI 生成语句 | 中文描述 → DQL 或 PromQL，自带 OpenAI 兼容 Key（DeepSeek / 通义等），请求走后台中转 |
 | AI 优化语句 | 把当前语句发给 AI，返回改进后的语句 + 最多 3 条理由，可用统计页耗时对比验证优化效果 |
@@ -32,7 +32,7 @@ manifest.json          Manifest V3 清单（需 Chrome 111+）
 background.js          AI 请求中转（规避 CORS，Key 不暴露给页面）
 content/dql.js         DQL + PromQL 词法分析 / 高亮 / 格式化 / 语言识别（纯函数）
 content/store.js       存储适配层（chrome.storage.local / localStorage）
-content/panel.js       浮动工作台：工作台、历史、片段、统计、AI 生成、设置
+content/panel.js       浮动工作台：工作台、历史、统计、AI 生成、设置
 content/content.js     控制台输入框探测与读取/回填
 content/styles.css     面板样式与语法配色
 inject/main.js         MAIN world：包装 fetch/XHR 计时并提取请求体里的语句

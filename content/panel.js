@@ -1,4 +1,4 @@
-/* 浮动工作台面板：DQL 编辑器(高亮/格式化) + 历史 + 片段库 + AI 生成 + 统计 + 设置。 */
+/* 浮动工作台面板：DQL 编辑器(高亮/格式化) + 历史 + AI 生成 + 统计 + 设置。 */
 (function () {
   'use strict';
   if (window.__GCT_PANEL__) return;
@@ -9,7 +9,6 @@
   const TABS = [
     ['work', '工作台'],
     ['history', '历史'],
-    ['snip', '片段库'],
     ['ai', 'AI 生成'],
     ['stats', '统计'],
     ['settings', '设置']
@@ -27,7 +26,7 @@
   let settings = Object.assign({}, DEFAULT_SETTINGS);
   let refs = { read: null, write: null };
   let nodes = {};
-  let state = { history: [], snippets: [], stats: null, traces: [], lastQuery: '' };
+  let state = { history: [], stats: null, traces: [], lastQuery: '' };
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -152,54 +151,7 @@
       const acts = el('div', 'gct-item-acts');
       const btnLoad = el('button', 'gct-btn gct-btn-mini', '载入');
       btnLoad.onclick = () => { setEditor(h.q); switchTab('work'); };
-      const btnSave = el('button', 'gct-btn gct-btn-mini', '存片段');
-      btnSave.onclick = async () => {
-        const name = window.prompt('片段名称：', h.q.slice(0, 20));
-        if (name) await addSnippet(name, h.q);
-      };
       acts.appendChild(btnLoad);
-      acts.appendChild(btnSave);
-      item.appendChild(meta);
-      item.appendChild(q);
-      item.appendChild(acts);
-      box.appendChild(item);
-    }
-  }
-
-  /* ---------- 片段库 ---------- */
-  async function addSnippet(name, q) {
-    state.snippets = await Store.unshiftCap(
-      'snippets',
-      { name, q, t: Date.now() },
-      100,
-      (a, b) => a.name === b.name
-    );
-    renderSnippets();
-  }
-  function renderSnippets() {
-    const box = nodes.snipList;
-    box.innerHTML = '';
-    if (!state.snippets.length) {
-      box.appendChild(el('div', 'gct-empty', '暂无片段。在工作台写好查询后点「存入片段」。'));
-      return;
-    }
-    for (const s of state.snippets) {
-      const item = el('div', 'gct-item');
-      const meta = el('div', 'gct-item-meta', s.name);
-      meta.style.fontWeight = '600';
-      const q = el('div', 'gct-item-q', s.q.length > 120 ? s.q.slice(0, 120) + ' …' : s.q);
-      q.title = s.q;
-      const acts = el('div', 'gct-item-acts');
-      const btnLoad = el('button', 'gct-btn gct-btn-mini', '载入');
-      btnLoad.onclick = () => { setEditor(s.q); switchTab('work'); };
-      const btnDel = el('button', 'gct-btn gct-btn-mini gct-btn-danger', '删除');
-      btnDel.onclick = async () => {
-        state.snippets = state.snippets.filter(x => x.name !== s.name);
-        await Store.set('snippets', state.snippets);
-        renderSnippets();
-      };
-      acts.appendChild(btnLoad);
-      acts.appendChild(btnDel);
       item.appendChild(meta);
       item.appendChild(q);
       item.appendChild(acts);
@@ -596,13 +548,6 @@
         setTimeout(() => { bWrite.textContent = '回填到控制台'; }, 1200);
       }
     };
-    const bSnip = el('button', 'gct-btn', '存入片段');
-    bSnip.onclick = async () => {
-      const q = nodes.input.value.trim();
-      if (!q) return;
-      const name = window.prompt('片段名称：', q.slice(0, 20));
-      if (name) { await addSnippet(name, q); bSnip.textContent = '已存 ✓'; setTimeout(() => { bSnip.textContent = '存入片段'; }, 1200); }
-    };
     const bOpt = el('button', 'gct-btn', 'AI 优化');
     bOpt.title = '让 AI 分析并改进工作台里的 DQL / PromQL 语句';
     bOpt.onclick = () => runAI('improve');
@@ -632,7 +577,7 @@
       setTimeout(() => { bToDql.textContent = '转 DQL'; }, 1200);
       showConv('PromQL → DQL' + (r.warnings.length ? '（' + r.warnings.join('；') + '）' : ''), false);
     };
-    for (const b of [bFmt, bCopy, bRead, bWrite, bSnip, bOpt, bToPql, bToDql]) bar.appendChild(b);
+    for (const b of [bFmt, bCopy, bRead, bWrite, bOpt, bToPql, bToDql]) bar.appendChild(b);
     pageWork.appendChild(bar);
     nodes.body.appendChild(pageWork);
 
@@ -656,13 +601,6 @@
     nodes.historyList = el('div', 'gct-list');
     pageHis.appendChild(nodes.historyList);
     nodes.body.appendChild(pageHis);
-
-    /* 片段页 */
-    const pageSnip = el('div', 'gct-page');
-    pageSnip.dataset.page = 'snip';
-    nodes.snipList = el('div', 'gct-list');
-    pageSnip.appendChild(nodes.snipList);
-    nodes.body.appendChild(pageSnip);
 
     /* AI 页 */
     const pageAI = el('div', 'gct-page');
@@ -743,13 +681,11 @@
     refs.write = opts.write;
     settings = Object.assign({}, DEFAULT_SETTINGS, await Store.get('settings', {}));
     state.history = await Store.get('history', []);
-    state.snippets = await Store.get('snippets', []);
     state.stats = await Store.get('stats', freshStats());
     buildUI();
     refreshHL();
     showHL(true);
     renderHistory();
-    renderSnippets();
     renderStats();
     renderSettings();
     applySettings();
