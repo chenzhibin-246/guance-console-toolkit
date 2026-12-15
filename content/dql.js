@@ -109,6 +109,8 @@
     if (/\b(rate|irate|increase|histogram_quantile|label_replace|label_join|avg_over_time|sum_over_time|max_over_time|topk|bottomk|quantile)\s*\(/.test(q)) return 'PromQL';
     if (/^\s*(sum|avg|min|max|count|stddev|stdvar)\s*(by|without|\()/.test(q)) return 'PromQL';
     if (/[a-zA-Z_:][a-zA-Z0-9_:]*\s*\{[^}]*=~?"[^"]*"/.test(q)) return 'PromQL';
+    /* 裸指标选择器（无聚合、无窗口）：cpu_usage_idle / cpu_usage_idle{host="a"} */
+    if (/^[A-Za-z_:][\w:]*\s*(\{[^}]*\})?\s*$/.test(q.trim())) return 'PromQL';
     return null;
   }
 
@@ -317,9 +319,13 @@
         errors.push('LIMIT 后面应为整数，当前是 ' + mLimit[1]);
       }
       if (/\bBY\s*$/i.test(text)) errors.push('BY 后面缺少分组字段');
-      const mBy = text.match(/\bBY\s+([^\s\[]+)/i);
-      if (mBy && !/^[`\w.\-]+$/.test(mBy[1])) warnings.push('BY 后面的字段建议用反引号包裹');
+      const mBy = text.match(/\bBY\s+([^\s,\[]+)/i);
+      if (mBy && !/^`[^`]+`$/.test(mBy[1])) warnings.push('BY 后面的字段建议用反引号包裹');
       if (/\{\s*\}/.test(text)) warnings.push('过滤条件 { } 为空，可删掉');
+      const mWin = text.match(/\[([0-9]+[A-Za-z]*)\]/);
+      if (mWin && !/^[0-9]+[smhdwy]$/.test(mWin[1])) {
+        errors.push('时间窗口单位应为 s/m/h/d/w/y，当前是 [' + mWin[1] + ']');
+      }
     }
 
     if (lang === 'PromQL') {
@@ -386,57 +392,75 @@
   /* 解析 M::measurement:(agg(field) [AS alias]) { tag = 'v' } [1h] BY tag1, tag2 [LIMIT n] */
   function parseDqlMetric(src) {
     let s = String(src || '').trim().replace(/\s+/g, ' ');
-    if (!/^[A-Za-z]{1,2}\s*::/.test(s)) return null;
-    s = s.replace(/^[A-Za-z]{1,2}\s*::\s*/, '');
+    /* 只有指标命名空间 M:: 能转 PromQL（L:: 日志 / T:: 链路等没有对应） */
+    if (!/^[Mm]\s*::/.test(s)) return null;
+    s = s.replace(/^[Mm]\s*::\s*/, '');
 
     const mm = s.match(/^(`[^`]*`|[^\s:(]+)/);
     if (!mm) return null;
     const measurement = stripTick(mm[1]);
     s = s.slice(mm[0].length).trim();
     if (s.startsWith(':')) s = s.slice(1).trim();
-    if (!s.startsWith('(')) {
-      /* 允许 M::`cpu`(avg(`x`)) 这种缺冒号写法；若确实不是括号起始则不可解析 */
-      return null;
-    }
+    if (!s.startsWith('(')) return null;
     const close = matchBalanced(s, 0);
     if (close < 0) return null;
     const inner = s.slice(1, close).trim();
     s = s.slice(close + 1).trim();
 
+    let agg = '', fields = [], alias = '';
     const am = inner.match(/^([A-Za-z_]\w*)\s*\(([\s\S]*)\)\s*(?:AS\s+(`[^`]+`|[^\s]+))?$/i);
-    if (!am) return null;
-    const agg = am[1].toLowerCase();
-    const fields = am[2].split(',').map(x => stripTick(x.trim())).filter(Boolean);
-    const alias = am[3] ? stripTick(am[3]) : '';
+    if (am) {
+      agg = am[1].toLowerCase();
+      fields = am[2].split(',').map(x => stripTick(x.trim())).filter(Boolean);
+      alias = am[3] ? stripTick(am[3]) : '';
+    } else if (/^`[^`]+`$/.test(inner) || /^[A-Za-z_][\w.]*$/.test(inner)) {
+      /* M::`cpu`(`usage_idle`) 这种直接选字段、没有聚合函数 */
+      fields = [stripTick(inner)];
+    } else {
+      return null;
+    }
 
-    /* 过滤条件 { tag = 'v', k2 =~ 'v' }（可出现在聚合括号之后或 BY 之前） */
+    /* 时间窗口 [5m]：可能写在过滤前/后/BY 后，先统一摘出来 */
+    let range = '';
+    const rmAll = s.match(/\[([0-9]+[smhdwy])\]/i);
+    if (rmAll) {
+      range = rmAll[1];
+      s = s.replace(rmAll[0], ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    /* 过滤条件 { tag = 'v', k2 =~ 'v' } */
     const labels = [];
-    const fm = s.match(/^\{\s*([\s\S]*?)\s*\}/);
+    const fm = s.match(/\{\s*([\s\S]*?)\s*\}/);
     if (fm) {
       for (const part of fm[1].split(',')) {
         const kv = part.match(/^\s*(`[^`]*`|[A-Za-z_][\w-]*)\s*(=|!=|=~|!~|IN|NOT IN)\s*(['"])(.*?)\3\s*$/i);
         if (kv) labels.push({ k: stripTick(kv[1]), op: kv[2], v: kv[4] });
       }
-      s = s.slice(fm[0].length).trim();
+      s = s.replace(fm[0], ' ').replace(/\s+/g, ' ').trim();
     }
 
-    let range = '';
-    const rm = s.match(/^\[([0-9]+[smhdwy])\]/i);
-    if (rm) range = rm[1];
-
-    let by = [];
-    const bm = s.match(/BY\s+([\s\S]+?)(?=\s+LIMIT\b|\s*$)/i);
-    if (bm) by = bm[1].split(',').map(x => stripTick(x.trim())).filter(Boolean);
-
+    /* 先摘 LIMIT，再解析 BY，避免 LIMIT 混进分组字段 */
     let limit = 0;
     const lm = s.match(/LIMIT\s+(\d+)/i);
-    if (lm) limit = parseInt(lm[1], 10);
+    if (lm) {
+      limit = parseInt(lm[1], 10);
+      s = s.replace(lm[0], ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    let by = [];
+    const bm = s.match(/BY\s+([\s\S]+)$/i);
+    if (bm) by = bm[1].split(',').map(x => stripTick(x.trim())).filter(Boolean);
 
     return { measurement, agg, fields, alias, labels, by, range, limit };
   }
 
   /* DQL 指标语句 → PromQL */
   function toPromQL(src) {
+    const s0 = String(src || '').trim();
+    const ns = s0.match(/^([A-Za-z]{1,2})\s*::/);
+    if (ns && !/^[Mm]$/.test(ns[1])) {
+      return { ok: false, error: ns[1].toUpperCase() + ':: 不是指标查询，只有 M:: 指标 DQL 能转 PromQL（L:: 日志 / T:: 链路 / R:: RUM 等没有对应语法）' };
+    }
     const p = parseDqlMetric(src);
     if (!p) {
       return { ok: false, error: '只支持 M:: 开头的指标 DQL，例如 M::`cpu`(avg(`usage_idle`)) BY `host`' };
@@ -456,7 +480,12 @@
     const matchers = p.labels.map(l => l.k + l.op + JSON.stringify(l.v)).join(', ');
     const sel = metric + (matchers ? '{' + matchers + '}' : '');
     let expr;
-    if (isRange) {
+    if (!p.agg) {
+      /* M::`cpu`(`usage_idle`)：无聚合函数，PromQL 直接写指标选择器 */
+      expr = sel;
+      if (p.by.length) warnings.push('DQL 无聚合函数时 BY 不生效，PromQL 直接选指标即可，已忽略 BY ' + p.by.join(', '));
+      if (p.range) warnings.push('无 rate 类函数时窗口 [' + p.range + '] 不生效，已忽略');
+    } else if (isRange) {
       /* rate()/increase() 等是区间函数，PromQL 里 by 只能跟在聚合运算符后：
          rate(x[5m]) by (host) 非法，要写成 sum by (host) (rate(x[5m])) */
       const inner = fn + '(' + sel + '[' + win + '])';
