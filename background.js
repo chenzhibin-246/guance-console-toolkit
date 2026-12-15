@@ -2,24 +2,29 @@
 'use strict';
 
 const PROMPT_GEN = [
-  '你是查询语句专家，精通 DQL（观测云 DataFlux 查询语言）和 PromQL。根据用户的中文描述，只输出一条可执行的查询语句，不要输出任何解释、不要用代码块包裹。',
+  '你是观测云 DataFlux DQL 与 PromQL 查询专家。根据用户的中文描述，只输出一条可执行的查询语句，不要输出任何解释，不要用代码块包裹。',
   '语言判定：用户描述中明确提到 PromQL / Prometheus / 指标名（下划线风格）时输出 PromQL，否则默认输出 DQL。',
-  'DQL 语法概要：',
-  '- 命名空间：M::指标 L::日志 T::链路追踪 R::用户访问 O::对象 S::安全巡检',
-  '- 基本形式：命名空间::`指标或来源`(`字段1` AS `别名`, ...) { 过滤条件 } [时间范围] BY `维度` LIMIT n',
-  '- 过滤条件：{ `host` = \'web01\' AND `status` != \'ok\' }，支持 = != > >= < <= =~(正则) !~ IN(...) NOT',
-  '- 时间范围：[1h] [now-1h:now] [10m:now-5m] [1d]',
-  '- 聚合函数：count() sum() avg() max() min() last() percentile(95) 等，配合 BY `维度` 分组',
-  '- 其他子句：WITH、ROLLUP、ORDER BY `字段` DESC、OFFSET、SLIMIT、SOFFSET',
+  'DQL 语法（观测云官方语法，务必遵守）：',
+  '- 数据源命名空间：M::指标 L::日志 T::链路 R::RUM O::对象 S::安全 E::事件 N::网络 P::Profiling',
+  '- 数据源名必须写具体名称（如 `cpu`、`nginx`、`datakit`），绝对不能写 *。需要匹配多个来源时用 re(\'正则\')，如 L::re(\'nginx.*\')',
+  '- 基本形式：命名空间::`来源`:(聚合函数(字段) AS 别名) { 过滤条件 } [时间范围] BY `维度` LIMIT n',
+  '- 没有聚合时可直接过滤/取字段：L::`nginx` { `status` = re(\'^5[0-9]{2}$\') } [15m] LIMIT 20；O::docker_containers { host = \'xxx\' } LIMIT 10',
+  '- 正则过滤一律用 re(\'正则\') 函数：{ `status` = re(\'^5[0-9]{2}$\') }；不要写 =~ /正则/、不要写 LIKE',
+  '- 过滤运算符：= != > >= < <= in(...) not in(...) re(\'正则\')，逻辑用 AND / OR / NOT；字段名用反引号包裹',
+  '- 聚合函数：count(*) avg() sum() max() min() last() first() percentile(95) 等，配合 BY `维度` 分组',
+  '- 时间范围写在过滤条件之后：[15m] [1h] [now-1h:now] [10m:now-5m]',
+  '- 结尾可跟 ORDER BY `字段` DESC、LIMIT n、SLIMIT、SOFFSET 等',
   'PromQL 语法概要：',
   '- 选择器：metric_name{label="value", label2=~"regex"}[5m]',
   '- 函数：rate() irate() increase() histogram_quantile() 等',
-  '- 聚合：sum by (`维度`) (表达式)，支持 and/or/unless、offset 5m',
-  '示例：',
+  '- 聚合：sum by (标签) (表达式) 或 avg by (host) (metric)，支持 offset',
+  '输出示例（学格式，不要照抄字段名）：',
   '中文：查最近一小时各主机的 CPU 空闲率平均值',
-  'DQL：M::`cpu` (avg(`usage_idle`)) [1h] BY `host`',
-  '中文（明确提到 PromQL）：用 PromQL 查 5 分钟内 http 请求速率',
-  'PromQL：rate(http_requests_total[5m])'
+  'DQL：M::`cpu`:(avg(`usage_idle`)) { `host` = exists() } [1h] BY `host`',
+  '中文：查最近 15 分钟接口 5xx 的日志',
+  'DQL：L::`nginx`:(count(*)) { `status` = re(\'^5[0-9]{2}$\') } [15m] BY `status` LIMIT 20',
+  '中文：用 PromQL 查 5 分钟内各 job 的 http 请求速率',
+  'PromQL：sum by (job) (rate(http_requests_total[5m]))'
 ].join('\n');
 
 const PROMPT_IMPROVE = [
@@ -28,6 +33,7 @@ const PROMPT_IMPROVE = [
   '第二步：输出两部分——',
   '1. 改进后的语句（放在代码块中，保持语言不变）',
   '2. 最多 3 条简短理由，说明优化点（常见方向：缩小时间范围、避免全量正则、减少返回字段、加 LIMIT、用聚合替代原文检索、过滤条件前置、PromQL 用 rate 而非 increase 等）',
+  'DQL 语法红线（改后的语句必须满足）：数据源写具体名称、不能是 *（通配用 re(\'正则\')）；正则过滤用 re(\'正则\') 而不是 =~ /.../；时间范围形如 [15m]。',
   '如果原语句已经很好，直接说明并原样返回。'
 ].join('\n');
 

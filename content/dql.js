@@ -314,6 +314,14 @@
       if (!/^[A-Za-z]{1,2}::/.test(text) && !isShow) {
         errors.push('DQL 需以命名空间开头，例如 M::`cpu`(...)');
       }
+      /* 观测云 DQL：数据源必须写具体名称，通配用 re('正则')；没有 L::* / M::* 这种写法 */
+      if (/\b[A-Za-z]{1,2}::\s*\*/.test(text)) {
+        errors.push('数据源名不能是 *，请写具体来源名（如 L::`nginx`）；要匹配多个用 re(\'正则\')');
+      }
+      /* 正则过滤用 re('正则')，不是 =~ /.../ */
+      if (/[=!]~\s*\//.test(text)) {
+        errors.push('正则过滤请用 re(\'正则\') 写法，如 `status` = re(\'^5[0-9]{2}$\')，不支持 =~ /.../');
+      }
       const mLimit = text.match(/\bLIMIT\s+(\S+)/i);
       if (mLimit && !/^\d+[,)]?/.test(mLimit[1])) {
         errors.push('LIMIT 后面应为整数，当前是 ' + mLimit[1]);

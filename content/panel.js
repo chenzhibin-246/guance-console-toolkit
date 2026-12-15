@@ -308,8 +308,12 @@
           nodes.aiOut.textContent = raw;
           nodes.aiOutWrap.style.display = raw ? '' : 'none';
           if (stmt) {
+            /* 生成后先过本地语法校验，有问题直接提示（工作台语法行同步变红字） */
+            const chk = DQL.validate ? DQL.validate(stmt) : { ok: true, errors: [] };
             setEditor(stmt);
-            nodes.aiStatus.textContent = '已生成并填入工作台（自动识别 DQL/PromQL），可编辑后回填。';
+            nodes.aiStatus.textContent = chk.ok
+              ? '已生成并填入工作台（自动识别 DQL/PromQL），可编辑后回填。'
+              : '生成的语句未通过语法校验：' + chk.errors.join('；') + '（已填入工作台，按提示修改后再回填）';
             switchTab('work');
           } else {
             nodes.aiStatus.textContent = '模型返回为空，请换个描述再试。';
